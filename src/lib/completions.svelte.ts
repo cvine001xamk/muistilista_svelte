@@ -29,6 +29,7 @@ class CompletionsState {
 	async init() {
 		if (this.initialized) return;
 		this.initialized = true;
+		this.isLoading = true;
 
 		// 1. Load cached completions from IndexedDB immediately (instant, <5ms)
 		await this.loadFromIDB();
@@ -38,7 +39,9 @@ class CompletionsState {
 
 		// 3. Fetch fresh data from Supabase in background without blocking
 		if (connectivity.isOnline) {
-			this.fetchAndSyncFromSupabase();
+			await this.fetchAndSyncFromSupabase();
+		} else {
+			this.isLoading = false;
 		}
 	}
 
