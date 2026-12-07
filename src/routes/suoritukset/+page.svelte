@@ -32,7 +32,7 @@
 	);
 
 	const sortedSuoritukset = $derived(
-		[...activeSuoritukset].sort(
+		activeSuoritukset.toSorted(
 			(a, b) => new Date(b.suoritettu).getTime() - new Date(a.suoritettu).getTime()
 		)
 	);

@@ -127,7 +127,7 @@
 			orderMap.set(String(id), index);
 		});
 
-		return [...uncompletedItems].sort((a, b) => {
+		return uncompletedItems.toSorted((a, b) => {
 			const idA = String(a.id);
 			const idB = String(b.id);
 			const indexA = orderMap.has(idA) ? orderMap.get(idA)! : -1;

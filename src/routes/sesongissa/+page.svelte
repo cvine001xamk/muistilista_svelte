@@ -34,7 +34,7 @@
 	const sortFinnishAlphabetically = (arr: string[] | undefined | null): string[] => {
 		if (Array.isArray(arr)) {
 			// Create a shallow copy before sorting to avoid mutating the original array
-			return [...arr].sort((a, b) => a.localeCompare(b, 'fi'));
+			return arr.toSorted((a, b) => a.localeCompare(b, 'fi'));
 		}
 		return []; // Return empty array if input is not a valid array
 	};

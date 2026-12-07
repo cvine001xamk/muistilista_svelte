@@ -62,11 +62,11 @@
 		}
 	}
 
-	const stepMeta = {
+	const stepMeta = $derived({
 		email: { title: 'Kirjaudu sisään', sub: 'Syötä sähköpostiosoitteesi — lähetämme sinulle kirjautumiskoodin.' },
 		code:  { title: 'Syötä koodi', sub: `Lähettämäsi koodi osoitteeseen ${email}` },
 		name:  { title: 'Mikä on nimesi?', sub: 'Nimeäsi käytetään, kun merkitset tehtäviä tehdyksi.' }
-	};
+	});
 </script>
 
 <div class="flex min-h-[70vh] flex-col items-center justify-center gap-8 px-4">
