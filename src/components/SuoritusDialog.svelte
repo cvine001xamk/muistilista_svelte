@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { completionsState } from '$lib/completions.svelte';
-	import { createDialog, melt } from '@melt-ui/svelte';
-	import { fade } from 'svelte/transition';
 	import type { Writable } from 'svelte/store';
 
 	let {
 		suoritus,
 		customOpen
 	}: { suoritus: Suoritus | null; customOpen: Writable<boolean> } = $props();
+
+	let dialogEl: HTMLDialogElement | undefined = $state();
+	let pressedOutside = false;
 
 	let updatedDate = $state('');
 	let confirmPoista = $state(false);
@@ -23,12 +24,39 @@
 		}
 	});
 
-	const {
-		elements: { portalled, overlay, content, title, description, close },
-		states: { open }
-	} = createDialog({
-		open: customOpen
+	$effect(() => {
+		if (!dialogEl) return;
+		if ($customOpen && suoritus && !dialogEl.open) {
+			dialogEl.showModal();
+		} else if ((!$customOpen || !suoritus) && dialogEl.open) {
+			dialogEl.close();
+		}
 	});
+
+	function handleClose() {
+		if ($customOpen) {
+			customOpen.set(false);
+		}
+		confirmPoista = false;
+	}
+
+	function isOutside(e: PointerEvent, dialog: HTMLDialogElement): boolean {
+		const r = dialog.getBoundingClientRect();
+		return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+	}
+
+	function handlePointerDown(e: PointerEvent) {
+		if (!dialogEl || 'closedBy' in HTMLDialogElement.prototype) return;
+		pressedOutside = isOutside(e, dialogEl);
+	}
+
+	function handlePointerUp(e: PointerEvent) {
+		if (!dialogEl || 'closedBy' in HTMLDialogElement.prototype) return;
+		if (pressedOutside && isOutside(e, dialogEl)) {
+			dialogEl.close();
+		}
+		pressedOutside = false;
+	}
 
 	async function handleSave() {
 		if (!suoritus || !updatedDate || isBusy) return;
@@ -37,7 +65,7 @@
 		await completionsState.updateSuoritus(suoritus, new Date(updatedDate).toISOString());
 
 		isBusy = false;
-		open.set(false);
+		customOpen.set(false);
 	}
 
 	async function handlePoista() {
@@ -54,65 +82,80 @@
 		await completionsState.deleteSuoritus(suoritus.id);
 
 		isBusy = false;
-		open.set(false);
+		customOpen.set(false);
 		confirmPoista = false;
 	}
 </script>
 
-{#if $open && suoritus}
-	<div use:melt={$portalled}>
-		<div use:melt={$overlay} class="fixed inset-0 z-50 bg-black/50">
-			<div
-				use:melt={$content}
-				in:fade
-				class="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[90vw] max-w-[450px] -translate-x-1/2 -translate-y-1/2
-					flex-col gap-4 rounded-xl bg-white
-					p-6 shadow-lg"
-			>
-				<h2 use:melt={$title} class="mb-2 text-xl font-bold text-gray-800">
-					Muokkaa suoritusta
-				</h2>
-				<p class="text-sm text-gray-600">Tehtävä: {suoritus.tehtava_nimi}</p>
+<dialog
+	bind:this={dialogEl}
+	{...({ closedby: 'any' } as Record<string, any>)}
+	aria-labelledby="suoritus-dialog-title"
+	onclose={handleClose}
+	onpointerdown={handlePointerDown}
+	onpointerup={handlePointerUp}
+	class="m-auto max-h-[85vh] w-[90vw] max-w-[450px] flex-col gap-4 rounded-xl bg-white p-6 shadow-lg backdrop:bg-black/50"
+>
+	{#if suoritus}
+		<div class="flex flex-col gap-4">
+			<h2 id="suoritus-dialog-title" class="mb-2 text-xl font-bold text-gray-800">
+				Muokkaa suoritusta
+			</h2>
+			<p class="text-sm text-gray-600">Tehtävä: {suoritus.tehtava_nimi}</p>
 
-				<div use:melt={$description} class="flex flex-col gap-4">
-					<label class="flex flex-col gap-1">
-						<span class="text-sm font-medium text-gray-700">Suorituspäivä:</span>
-						<input
-							type="date"
-							bind:value={updatedDate}
-							class="rounded-md border p-2 text-gray-800"
-						/>
-					</label>
+			<div class="flex flex-col gap-4">
+				<label class="flex flex-col gap-1">
+					<span class="text-sm font-medium text-gray-700">Suorituspäivä:</span>
+					<input
+						type="date"
+						bind:value={updatedDate}
+						class="rounded-md border p-2 text-gray-800"
+					/>
+				</label>
 
-					<div class="mt-4 flex flex-col gap-3">
-						<button
-							onclick={handleSave}
-							disabled={isBusy}
-							class="flex min-h-[44px] items-center justify-center rounded-xl bg-sky-600 px-6 py-2 text-base font-semibold text-white shadow-md transition-all hover:bg-sky-500 active:scale-[0.98] disabled:opacity-60"
-						>
-							{isBusy ? 'Tallennetaan…' : 'Tallenna'}
-						</button>
+				<div class="mt-4 flex flex-col gap-3">
+					<button
+						type="button"
+						onclick={handleSave}
+						disabled={isBusy}
+						class="flex min-h-[44px] items-center justify-center rounded-xl bg-sky-600 px-6 py-2 text-base font-semibold text-white shadow-md transition-all hover:bg-sky-500 active:scale-[0.98] disabled:opacity-60"
+					>
+						{isBusy ? 'Tallennetaan…' : 'Tallenna'}
+					</button>
 
-						<button
-							onclick={handlePoista}
-							disabled={isBusy}
-							class="flex min-h-[44px] items-center justify-center rounded-xl px-6 py-2 text-base font-semibold shadow-md transition-all active:scale-[0.98] disabled:opacity-60
-							{!confirmPoista
-								? 'bg-red-100 text-red-700 hover:bg-red-200'
-								: 'bg-red-600 text-white hover:bg-red-700'}"
-						>
-							{!confirmPoista ? 'Poista suoritus' : 'Vahvista poisto?'}
-						</button>
+					<button
+						type="button"
+						onclick={handlePoista}
+						disabled={isBusy}
+						class="flex min-h-[44px] items-center justify-center rounded-xl px-6 py-2 text-base font-semibold shadow-md transition-all active:scale-[0.98] disabled:opacity-60
+						{!confirmPoista
+							? 'bg-red-100 text-red-700 hover:bg-red-200'
+							: 'bg-red-600 text-white hover:bg-red-700'}"
+					>
+						{!confirmPoista ? 'Poista suoritus' : 'Vahvista poisto?'}
+					</button>
 
-						<button
-							use:melt={$close}
-							class="flex min-h-[44px] items-center justify-center rounded-xl bg-gray-100 px-6 py-2 text-base font-semibold text-gray-800 shadow-sm transition-all hover:bg-gray-200 active:scale-[0.98]"
-						>
-							Peruuta
-						</button>
-					</div>
+					<button
+						type="button"
+						autofocus
+						onclick={() => customOpen.set(false)}
+						class="flex min-h-[44px] items-center justify-center rounded-xl bg-gray-100 px-6 py-2 text-base font-semibold text-gray-800 shadow-sm transition-all hover:bg-gray-200 active:scale-[0.98]"
+					>
+						Peruuta
+					</button>
 				</div>
 			</div>
 		</div>
-	</div>
-{/if}
+	{/if}
+</dialog>
+
+<style>
+	dialog:modal {
+		overscroll-behavior: contain;
+	}
+
+	dialog::backdrop {
+		overflow: hidden;
+		overscroll-behavior: contain;
+	}
+</style>

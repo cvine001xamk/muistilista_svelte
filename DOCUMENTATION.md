@@ -163,7 +163,7 @@ A modern, offline-first shared shopping list with:
 - Quick add input for item names and optional amounts (`määrä`)
 - **Inline editing** — tap an uncompleted item's name or amount to edit in-place (`Enter` / OK to save, `Escape` / ✕ to cancel)
 - **Quick-add chips (`Viimeisimmät`)** — remembers up to 12 recently used items in `localStorage` and surfaces up to 8 not currently on the active list as 1-tap `+ <tuote>` chips
-- **Duplicate detection** — adding an item that is already in *Ostetut* automatically unchecks and restores it; adding an item already in *Ostamatta* shows a toast instead of duplicating
+- **Duplicate detection** — adding an item that is already in _Ostetut_ automatically unchecks and restores it; adding an item already in _Ostamatta_ shows a toast instead of duplicating
 - Check/uncheck items with smooth visual states
 - Single-tap removal with instant "Kumoa" (Undo) toast
 - Filters (All, Unchecked, Checked) with auto-reset to "Kaikki" when completed items are cleared, plus "Poista ostetut" action
@@ -335,15 +335,15 @@ muistilista_svelte/
 
 > **Goal**: Secure the app with user accounts so each household can have its own private task list. Minimal passwordless 6-digit email OTP authentication, client-side route guarding, and session persistence are implemented; household groups and per-household RLS remain planned.
 
-| Feature                      | Description                                                                                    | Status / Priority |
-| ---------------------------- | ---------------------------------------------------------------------------------------------- | ----------------- |
-| **Email OTP auth (6-digit)** | Passwordless login via 6-digit email OTP code (`/kirjaudu`, works inside installed PWA)        | ✅ Implemented     |
-| **Auth-gated routes**        | Client-side route guard in `+layout.svelte` redirecting unauthenticated users to `/kirjaudu`   | ✅ Implemented     |
-| **Session management**       | Automatic token refresh and `localStorage` session persistence (`supabase.ts`) + sign-out UI   | ✅ Implemented     |
-| **OAuth providers**          | Google and/or Apple sign-in for frictionless onboarding                                        | 🟡 Important      |
-| **Household groups**         | Allow users to create/join a household and share tasks within the group                        | 🔴 Critical       |
-| **Row Level Security (RLS)** | Shared `authenticated` RLS policies documented; per-household isolation planned                | 🔴 Critical       |
-| **User profiles**            | Link completion performer (`suorittaja`) to authenticated user profile instead of local-only   | 🟡 Important      |
+| Feature                      | Description                                                                                  | Status / Priority |
+| ---------------------------- | -------------------------------------------------------------------------------------------- | ----------------- |
+| **Email OTP auth (6-digit)** | Passwordless login via 6-digit email OTP code (`/kirjaudu`, works inside installed PWA)      | ✅ Implemented    |
+| **Auth-gated routes**        | Client-side route guard in `+layout.svelte` redirecting unauthenticated users to `/kirjaudu` | ✅ Implemented    |
+| **Session management**       | Automatic token refresh and `localStorage` session persistence (`supabase.ts`) + sign-out UI | ✅ Implemented    |
+| **OAuth providers**          | Google and/or Apple sign-in for frictionless onboarding                                      | 🟡 Important      |
+| **Household groups**         | Allow users to create/join a household and share tasks within the group                      | 🔴 Critical       |
+| **Row Level Security (RLS)** | Shared `authenticated` RLS policies documented; per-household isolation planned              | 🔴 Critical       |
+| **User profiles**            | Link completion performer (`suorittaja`) to authenticated user profile instead of local-only | 🟡 Important      |
 
 ---
 
@@ -438,3 +438,37 @@ These items should be addressed alongside the main phases:
 ---
 
 _Last updated: November 25, 2026_
+
+modern web guidance suggestions:
+
+1. Dialogs (TehtavaDialog.svelte & Suoritus Edit Dialog)
+   Replace @melt-ui/svelte dialogs with native <dialog>:
+   Native <dialog> opened with showModal() (or declaratively with command="show-modal" / commandfor) provides top-layer rendering, inert background, focus trapping, Esc and mobile back-gesture dismissal, and automatic focus return to the invoker—without JS library overhead.
+   Avoid role="dialog" or aria-modal on native <dialog> (the browser provides them), and name each dialog with aria-labelledby pointing to its heading.
+   Prevent background scroll using overscroll-behavior: contain on dialog:modal and overflow: hidden; overscroll-behavior: contain on dialog::backdrop rather than locking html/body with overflow: hidden.
+   Initial focus (autofocus): Put autofocus on the first form field when editing, or on the safe action (e.g., Sulje / Peruuta) when a destructive action is present.
+   Date & timezone handling (Suoritus Edit Dialog):
+   new Date(date.getTime() - offset).toISOString().slice(0, 10) and new Date(updatedDate).toISOString() can shift dates across day boundaries depending on the user's local timezone/DST. For calendar dates (YYYY-MM-DD), treat them as location-agnostic plain dates (e.g., Temporal.PlainDate where supported, or explicit YYYY-MM-DD string parsing) rather than round-tripping through UTC Date timestamps.
+3. Swipe-to-Complete (Tehtavarivi.svelte)
+   Prefer Pointer Events over Touch Events:
+   ontouchstart / ontouchmove / ontouchend only work on touchscreens. Switching to Pointer Events (onpointerdown, onpointermove, onpointerup, onpointercancel) with setPointerCapture supports touch, stylus, and mouse/trackpad uniformly.
+   Provide a non-swipe accessible alternative:
+   Swiping is hidden from keyboard and screen reader users. Since tapping opens TehtavaDialog where Suorita tehtävä lives, that's covered—just ensure the card's aria-label or visible hint makes it clear that activating it opens task actions.
+   Respect prefers-reduced-motion:
+   The transition: transform 0.25s ... and animate:flip in Tehtavat.svelte should be disabled or reduced when @media (prefers-reduced-motion: reduce) is active.
+4. Navigation Bar (Desktop & Mobile)
+   Semantic landmarks & aria-current:
+   The desktop nav uses a <div> instead of <nav aria-label="Päänavigaatio">, and the mobile nav <nav> lacks an aria-label to distinguish it from the desktop nav.
+   Add aria-current={currentPath === '/ostoslista' ? 'page' : undefined} to active links so screen readers announce the current page, rather than relying only on visual classes (.active, ring-2).
+   Respect prefers-reduced-motion on .neon and animate-pulse:
+   The .neon flicker + glow animations and animate-pulse on the notification bell run continuously. Wrap .neon animations in @media (prefers-reduced-motion: no-preference) (or use motion-safe:animate-pulse in Tailwind).
+5. Connectivity Pill & TaskSkeleton.svelte
+   Connectivity Pill:
+   When offline (!connectivity.isOnline), the element is a disabled <button> with cursor-default. If it's not interactive while offline, a <div role="status" aria-live="polite"> is semantically cleaner than a disabled button, switching to a <button> only when connectivity.isOnline && connectivity.pendingSync > 0 (retry action).
+   Add aria-hidden="true" to the decorative spinning SVG and ping dot.
+   TaskSkeleton.svelte:
+   Add aria-hidden="true" to the skeleton cards and aria-busy="true" on the loading container in Tehtavat.svelte so screen readers don't announce empty placeholder divs.
+   Use motion-safe:animate-pulse instead of unconditional animate-pulse.
+6. Search Input (Tehtavat.svelte)
+   Use type="search" and a <label>:
+   Change type="text" to type="search" (or add enterkeyhint="search") for better mobile keyboard ergonomics, and add a visually hidden <label> or aria-label="Etsi tehtävää".
