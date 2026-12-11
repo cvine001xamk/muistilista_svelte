@@ -123,7 +123,7 @@
 
 <dialog
 	bind:this={dialogEl}
-	{...({ closedby: 'any' } as Record<string, any>)}
+	{...{ closedby: 'any' } as Record<string, any>}
 	aria-labelledby="tehtava-dialog-title"
 	onclose={handleClose}
 	onpointerdown={handlePointerDown}
@@ -192,7 +192,7 @@
 					type="button"
 					onclick={suorita}
 					disabled={isBusy}
-					class="flex min-h-[52px] items-center justify-center rounded-xl bg-gradient-to-r from-lime-500 to-lime-600 px-6 py-3 text-base font-semibold text-white shadow-md transition-all active:scale-[0.98] hover:opacity-95 disabled:opacity-60"
+					class="flex min-h-[52px] items-center justify-center rounded-xl bg-gradient-to-r from-lime-500 to-lime-600 px-6 py-3 text-base font-semibold text-white shadow-md transition-all hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
 				>
 					{isBusy ? 'Merkitään…' : 'Suorita tehtävä'}
 				</button>

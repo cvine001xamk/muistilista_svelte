@@ -22,7 +22,10 @@
 		<div class="flex flex-grow flex-row items-center justify-center gap-3 lg:gap-4">
 			<a
 				href="/lisaa"
-				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath === '/lisaa' ? 'ring-2 ring-white/50' : ''}"
+				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath ===
+				'/lisaa'
+					? 'ring-2 ring-white/50'
+					: ''}"
 				aria-label="Lisää tehtävä"
 			>
 				<PlusIcon />
@@ -30,7 +33,10 @@
 			</a>
 			<a
 				href="/suoritukset"
-				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath === '/suoritukset' ? 'ring-2 ring-white/50' : ''}"
+				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath ===
+				'/suoritukset'
+					? 'ring-2 ring-white/50'
+					: ''}"
 				aria-label="Suoritukset"
 			>
 				<SheetIcon />
@@ -38,7 +44,10 @@
 			</a>
 			<a
 				href="/ostoslista"
-				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath === '/ostoslista' ? 'ring-2 ring-white/50' : ''}"
+				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath ===
+				'/ostoslista'
+					? 'ring-2 ring-white/50'
+					: ''}"
 				aria-label="Ostoslista"
 			>
 				<ShoppingIcon />
@@ -46,17 +55,20 @@
 			</a>
 			<a
 				href="/sesongissa"
-				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath === '/sesongissa' ? 'ring-2 ring-white/50' : ''}"
+				class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 {currentPath ===
+				'/sesongissa'
+					? 'ring-2 ring-white/50'
+					: ''}"
 				aria-label="Sesonkikalenteri"
 			>
 				<FruitIcon />
 				<span class="hidden lg:inline">Sesongissa</span>
 			</a>
-			
+
 			{#if globalState.notificationPermission === 'default'}
 				<button
 					onclick={() => globalState.requestNotificationPermission()}
-					class="btn btn-primary flex items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30 animate-pulse"
+					class="btn btn-primary flex animate-pulse items-center gap-2 rounded-lg bg-white/20 px-4 py-2 backdrop-blur-sm transition-all hover:bg-white/30"
 					aria-label="Salli ilmoitukset"
 				>
 					<BellIcon />
@@ -68,9 +80,13 @@
 		<!-- Upper right corner: User pill (name + sign-out) -->
 		<div class="flex flex-shrink-0 items-center">
 			{#if authState.session}
-				<div class="flex items-center gap-0 overflow-hidden rounded-xl border border-white/20 bg-white/10 backdrop-blur-sm">
+				<div
+					class="flex items-center gap-0 overflow-hidden rounded-xl border border-white/20 bg-white/10 backdrop-blur-sm"
+				>
 					{#if authState.displayName}
-						<span class="px-3 py-1.5 text-sm font-medium text-white/90">{authState.displayName}</span>
+						<span class="px-3 py-1.5 text-sm font-medium text-white/90"
+							>{authState.displayName}</span
+						>
 						<div class="h-5 w-px bg-white/20"></div>
 					{/if}
 					<button
@@ -79,10 +95,19 @@
 						class="p-1.5 text-white/60 transition-all hover:bg-white/10 hover:text-white"
 						aria-label="Kirjaudu ulos"
 					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-							<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-							<polyline points="16 17 21 12 16 7"/>
-							<line x1="21" y1="12" x2="9" y2="12"/>
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							class="h-4 w-4"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						>
+							<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+							<polyline points="16 17 21 12 16 7" />
+							<line x1="21" y1="12" x2="9" y2="12" />
 						</svg>
 					</button>
 				</div>
@@ -92,14 +117,16 @@
 </div>
 
 <!-- Mobile Top Bar (Logo) -->
-<div class="fixed top-0 left-0 right-0 z-50 bg-gradient-to-r from-purple-600 to-pink-600 p-2.5 shadow-lg md:hidden">
+<div
+	class="fixed left-0 right-0 top-0 z-50 bg-gradient-to-r from-purple-600 to-pink-600 p-2.5 shadow-lg md:hidden"
+>
 	<div class="flex flex-row items-center justify-between px-3">
 		<div class="w-8 flex-shrink-0">
 			<!-- Spacer to center logo -->
 			{#if globalState.notificationPermission === 'default'}
 				<button
 					onclick={() => globalState.requestNotificationPermission()}
-					class="text-white animate-pulse"
+					class="animate-pulse text-white"
 					aria-label="Salli ilmoitukset"
 				>
 					<BellIcon />
@@ -111,9 +138,13 @@
 		</a>
 		<div class="flex flex-shrink-0 items-center">
 			{#if authState.session}
-				<div class="flex items-center gap-0 overflow-hidden rounded-xl border border-white/20 bg-white/10 backdrop-blur-sm">
+				<div
+					class="flex items-center gap-0 overflow-hidden rounded-xl border border-white/20 bg-white/10 backdrop-blur-sm"
+				>
 					{#if authState.displayName}
-						<span class="px-2.5 py-1 text-xs font-medium text-white/90">{authState.displayName}</span>
+						<span class="px-2.5 py-1 text-xs font-medium text-white/90"
+							>{authState.displayName}</span
+						>
 						<div class="h-4 w-px bg-white/20"></div>
 					{/if}
 					<button
@@ -122,10 +153,19 @@
 						class="p-1.5 text-white/60 transition-all hover:bg-white/10 hover:text-white"
 						aria-label="Kirjaudu ulos"
 					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-							<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-							<polyline points="16 17 21 12 16 7"/>
-							<line x1="21" y1="12" x2="9" y2="12"/>
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							class="h-4 w-4"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						>
+							<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+							<polyline points="16 17 21 12 16 7" />
+							<line x1="21" y1="12" x2="9" y2="12" />
 						</svg>
 					</button>
 				</div>
@@ -136,14 +176,10 @@
 
 <!-- Mobile Navigation (Bottom) -->
 <nav
-	class="fixed bottom-0 left-0 right-0 z-50 border-t border-white/10 bg-gradient-to-r from-purple-600 to-pink-600 pb-safe backdrop-blur-lg md:hidden"
+	class="pb-safe fixed bottom-0 left-0 right-0 z-50 border-t border-white/10 bg-gradient-to-r from-purple-600 to-pink-600 backdrop-blur-lg md:hidden"
 >
 	<div class="flex items-center justify-around px-2 py-2">
-		<a
-			href="/"
-			class="nav-item {currentPath === '/' ? 'active' : ''}"
-			aria-label="Tehtävät"
-		>
+		<a href="/" class="nav-item {currentPath === '/' ? 'active' : ''}" aria-label="Tehtävät">
 			<div class="nav-icon relative">
 				<SheetIcon />
 				{#if globalState.tasksWithLessThanOneDay > 0}
@@ -167,12 +203,8 @@
 			</div>
 			<span class="nav-label">Suoritukset</span>
 		</a>
-		
-		<a
-			href="/lisaa"
-			class="fab-button"
-			aria-label="Lisää tehtävä"
-		>
+
+		<a href="/lisaa" class="fab-button" aria-label="Lisää tehtävä">
 			<PlusIcon />
 		</a>
 

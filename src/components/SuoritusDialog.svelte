@@ -2,10 +2,8 @@
 	import { completionsState } from '$lib/completions.svelte';
 	import type { Writable } from 'svelte/store';
 
-	let {
-		suoritus,
-		customOpen
-	}: { suoritus: Suoritus | null; customOpen: Writable<boolean> } = $props();
+	let { suoritus, customOpen }: { suoritus: Suoritus | null; customOpen: Writable<boolean> } =
+		$props();
 
 	let dialogEl: HTMLDialogElement | undefined = $state();
 	let pressedOutside = false;
@@ -89,7 +87,7 @@
 
 <dialog
 	bind:this={dialogEl}
-	{...({ closedby: 'any' } as Record<string, any>)}
+	{...{ closedby: 'any' } as Record<string, any>}
 	aria-labelledby="suoritus-dialog-title"
 	onclose={handleClose}
 	onpointerdown={handlePointerDown}
@@ -106,11 +104,7 @@
 			<div class="flex flex-col gap-4">
 				<label class="flex flex-col gap-1">
 					<span class="text-sm font-medium text-gray-700">Suorituspäivä:</span>
-					<input
-						type="date"
-						bind:value={updatedDate}
-						class="rounded-md border p-2 text-gray-800"
-					/>
+					<input type="date" bind:value={updatedDate} class="rounded-md border p-2 text-gray-800" />
 				</label>
 
 				<div class="mt-4 flex flex-col gap-3">

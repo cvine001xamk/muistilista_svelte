@@ -10,10 +10,10 @@
 	>
 		<button
 			type="button"
-			class="flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium shadow-lg select-none
+			class="flex select-none items-center gap-2 rounded-full px-4 py-2 text-sm font-medium shadow-lg
 			{!connectivity.isOnline
-				? 'bg-red-600 text-white cursor-default'
-				: 'bg-amber-500 text-white cursor-pointer active:scale-95 transition-transform'}"
+				? 'cursor-default bg-red-600 text-white'
+				: 'cursor-pointer bg-amber-500 text-white transition-transform active:scale-95'}"
 			onclick={() => connectivity.retrySync()}
 			disabled={!connectivity.isOnline}
 			aria-label={!connectivity.isOnline
@@ -48,4 +48,3 @@
 		</button>
 	</div>
 {/if}
-

@@ -151,13 +151,13 @@
 	}
 </script>
 
-<div class="swipe-container relative mb-2 w-full overflow-hidden rounded-2xl select-none">
+<div class="swipe-container relative mb-2 w-full select-none overflow-hidden rounded-2xl">
 	<!-- Green background revealed on swipe right -->
 	<div
 		class="absolute inset-0 flex items-center justify-start rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 px-5 text-white transition-opacity duration-150"
 		style="opacity: {Math.min(1, offsetX / (SWIPE_THRESHOLD * 0.75))};"
 	>
-		<div class="flex items-center gap-2 font-bold text-base tracking-wide">
+		<div class="flex items-center gap-2 text-base font-bold tracking-wide">
 			<svg
 				class="size-6 transition-transform duration-150"
 				style="transform: scale({offsetX >= SWIPE_THRESHOLD ? 1.25 : 1});"
@@ -180,8 +180,10 @@
 		ontouchmove={handleTouchMove}
 		ontouchend={handleTouchEnd}
 		ontouchcancel={handleTouchEnd}
-		class="task-card w-full rounded-2xl {bgColor} p-3 shadow-lg active:scale-[0.99] text-left"
-		style="transform: translateX({offsetX}px); transition: {isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)'};"
+		class="task-card w-full rounded-2xl {bgColor} p-3 text-left shadow-lg active:scale-[0.99]"
+		style="transform: translateX({offsetX}px); transition: {isDragging
+			? 'none'
+			: 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)'};"
 	>
 		<div class="flex flex-col gap-1">
 			<div class="flex flex-row items-start justify-between">

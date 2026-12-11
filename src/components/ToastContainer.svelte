@@ -29,7 +29,7 @@
 	role="region"
 	aria-label="Ilmoitukset"
 	aria-live="polite"
-	class="toast-region fixed bottom-20 left-1/2 m-0 flex w-[90vw] max-w-md -translate-x-1/2 flex-col gap-2 bg-transparent p-0 md:bottom-6 md:right-6 md:left-auto md:translate-x-0"
+	class="toast-region fixed bottom-20 left-1/2 m-0 flex w-[90vw] max-w-md -translate-x-1/2 flex-col gap-2 bg-transparent p-0 md:bottom-6 md:left-auto md:right-6 md:translate-x-0"
 >
 	{#each toastState.toasts as toast (toast.id)}
 		<div
@@ -74,4 +74,3 @@
 		}
 	}
 </style>
-
