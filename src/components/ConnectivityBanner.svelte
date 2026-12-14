@@ -1,9 +1,22 @@
 <script lang="ts">
 	import { connectivity } from '$lib/connectivity.svelte';
 	import { fade } from 'svelte/transition';
+
+	// Delay showing the "Synkronoidaan..." pill so fast online writes don't flash a spinner
+	let showSyncing = $state(false);
+
+	$effect(() => {
+		if (connectivity.isOnline && connectivity.pendingSync > 0) {
+			const timer = setTimeout(() => {
+				showSyncing = true;
+			}, 400);
+			return () => clearTimeout(timer);
+		}
+		showSyncing = false;
+	});
 </script>
 
-{#if !connectivity.isOnline || connectivity.pendingSync > 0}
+{#if !connectivity.isOnline || showSyncing}
 	<div
 		transition:fade={{ duration: 200 }}
 		class="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 md:bottom-4"

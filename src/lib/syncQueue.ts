@@ -10,6 +10,19 @@ import { supabase } from './supabase';
 
 const MAX_ATTEMPTS = 100;
 const lastAttemptMap = new Map<number, number>();
+const reconciledTempIds = new Map<string, string>();
+
+export function getReconciledTempId(table: SyncTable, tempId: number | string): string | null {
+	return reconciledTempIds.get(`${table}:${tempId}`) ?? null;
+}
+
+function recordReconciledTempId(table: SyncTable, tempId: number | string, serverId: string) {
+	if (reconciledTempIds.size >= 200) {
+		const oldestKey = reconciledTempIds.keys().next().value;
+		if (oldestKey !== undefined) reconciledTempIds.delete(oldestKey);
+	}
+	reconciledTempIds.set(`${table}:${tempId}`, serverId);
+}
 
 type SyncListener = () => void | Promise<void>;
 const syncListeners = new Set<SyncListener>();
@@ -39,6 +52,33 @@ export async function enqueueMutation(
 	recordId?: number | string,
 	tempId?: number | string
 ): Promise<void> {
+	if (recordId != null && (operation === 'UPDATE' || operation === 'DELETE')) {
+		const existing = await db.syncQueue.where('recordId').equals(recordId).toArray();
+		const matchingUpdates = existing.filter(
+			(e) => e.table === table && e.operation === 'UPDATE' && e.id != null
+		);
+
+		if (operation === 'UPDATE' && matchingUpdates.length > 0) {
+			// Coalesce into the latest queued UPDATE for this record
+			const latest = matchingUpdates[matchingUpdates.length - 1];
+			await db.syncQueue.update(latest.id!, {
+				payload: { ...(latest.payload || {}), ...(payload || {}) },
+				attempts: 0
+			});
+			lastAttemptMap.delete(latest.id!);
+			requestBackgroundSync();
+			return;
+		}
+
+		if (operation === 'DELETE' && matchingUpdates.length > 0) {
+			// Prior pending UPDATEs are superseded by DELETE
+			for (const u of matchingUpdates) {
+				await db.syncQueue.delete(u.id!);
+				lastAttemptMap.delete(u.id!);
+			}
+		}
+	}
+
 	await db.syncQueue.add({
 		createdAt: new Date().toISOString(),
 		table,
@@ -105,54 +145,83 @@ export async function getPendingMutationIds(table: SyncTable): Promise<Set<numbe
 // Replay the queue — call this when going online or upon background sync
 // ----------------------------------------------------------------
 let isFlushing = false;
+let pendingFlush = false;
+let pendingForce = false;
 
-export async function flushSyncQueue(): Promise<void> {
-	if (isFlushing) return;
+export async function flushSyncQueue(force = false): Promise<void> {
+	if (isFlushing) {
+		pendingFlush = true;
+		if (force) pendingForce = true;
+		return;
+	}
 	isFlushing = true;
+	let currentForce = force;
 
 	try {
-		const entries = await db.syncQueue.orderBy('id').toArray();
-		if (entries.length === 0) return;
+		do {
+			pendingFlush = false;
+			pendingForce = false;
 
-		console.log(`[SyncQueue] Flushing ${entries.length} queued mutation(s)…`);
+			const entries = await db.syncQueue.orderBy('id').toArray();
+			if (entries.length === 0) break;
 
-		let hasProcessedAny = false;
+			console.log(`[SyncQueue] Flushing ${entries.length} queued mutation(s)…`);
 
-		for (const entry of entries) {
-			// Exponential backoff for retries (10s, 20s, 40s, capped at 60s)
-			if (entry.attempts > 0 && entry.id != null) {
-				const last = lastAttemptMap.get(entry.id) ?? 0;
-				const backoffMs = Math.min(60_000, 10_000 * Math.pow(2, entry.attempts - 1));
-				if (Date.now() - last < backoffMs) {
+			let hasProcessedAny = false;
+			const blockedRecords = new Set<string>();
+
+			for (const entry of entries) {
+				const recordKey =
+					entry.recordId != null
+						? `${entry.table}:${entry.recordId}`
+						: entry.tempId != null
+							? `${entry.table}:${entry.tempId}`
+							: null;
+
+				// Preserve causal order per record: if an earlier mutation on this record failed or is backed off, skip later ones
+				if (recordKey && blockedRecords.has(recordKey)) {
 					continue;
 				}
-			}
 
-			if (entry.id != null) {
-				lastAttemptMap.set(entry.id, Date.now());
-			}
+				// Exponential backoff for retries (10s, 20s, 40s, capped at 60s), unless forced by user
+				if (!currentForce && entry.attempts > 0 && entry.id != null) {
+					const last = lastAttemptMap.get(entry.id) ?? 0;
+					const backoffMs = Math.min(60_000, 10_000 * Math.pow(2, entry.attempts - 1));
+					if (Date.now() - last < backoffMs) {
+						if (recordKey) blockedRecords.add(recordKey);
+						continue;
+					}
+				}
 
-			const success = await replayEntry(entry);
-			if (success) {
-				await db.syncQueue.delete(entry.id!);
-				if (entry.id != null) lastAttemptMap.delete(entry.id);
-				hasProcessedAny = true;
-			} else {
-				// Increment attempts; if too many, abandon
-				if (entry.attempts + 1 >= MAX_ATTEMPTS) {
-					console.warn('[SyncQueue] Max attempts reached, discarding entry:', entry);
+				if (entry.id != null) {
+					lastAttemptMap.set(entry.id, Date.now());
+				}
+
+				const success = await replayEntry(entry);
+				if (success) {
 					await db.syncQueue.delete(entry.id!);
 					if (entry.id != null) lastAttemptMap.delete(entry.id);
 					hasProcessedAny = true;
 				} else {
-					await db.syncQueue.update(entry.id!, { attempts: entry.attempts + 1 });
+					if (recordKey) blockedRecords.add(recordKey);
+					// Increment attempts; if too many, abandon
+					if (entry.attempts + 1 >= MAX_ATTEMPTS) {
+						console.warn('[SyncQueue] Max attempts reached, discarding entry:', entry);
+						await db.syncQueue.delete(entry.id!);
+						if (entry.id != null) lastAttemptMap.delete(entry.id);
+						hasProcessedAny = true;
+					} else {
+						await db.syncQueue.update(entry.id!, { attempts: entry.attempts + 1 });
+					}
 				}
 			}
-		}
 
-		if (hasProcessedAny) {
-			notifySyncListeners();
-		}
+			if (hasProcessedAny) {
+				notifySyncListeners();
+			}
+
+			currentForce = pendingForce;
+		} while (pendingFlush);
 	} finally {
 		isFlushing = false;
 	}
@@ -187,6 +256,7 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 			// If we had a temporary local ID, reconcile it with the server ID in IndexedDB
 			if (!insertError && data && data.length > 0 && entry.tempId != null) {
 				const inserted = data[0];
+				recordReconciledTempId(entry.table, entry.tempId, String(inserted.id));
 				if (entry.table === 'tehtavat') {
 					await db.tehtavat.delete(entry.tempId as number);
 					await db.tehtavat.put(inserted as Tehtava);

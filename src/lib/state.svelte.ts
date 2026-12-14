@@ -27,7 +27,11 @@ class GlobalState {
 	syncing = $state(false);
 	notificationPermission = $state<NotificationPermission>('default');
 	private realtimeChannel: RealtimeChannel | null = null;
+	private channelBroken = false;
+	private hasSubscribedOnce = false;
 	private unsubscribeSync: (() => void) | null = null;
+	private unsubscribeResume: (() => void) | null = null;
+	private fetchPromise: Promise<void> | null = null;
 
 	constructor() {
 		if (typeof window !== 'undefined' && 'Notification' in window) {
@@ -50,13 +54,29 @@ class GlobalState {
 		// 1. Load cached tasks from IndexedDB immediately (instant, <5ms)
 		await this.loadFromIDB();
 
-		// 2. Set up Realtime subscription
+		// 2. Set up Realtime subscription and wake-up/reconnect listener
 		this.setupSubscription();
+		this.unsubscribeResume = connectivity.onResumeOrOnline(() => {
+			this.resyncAndEnsureSubscription();
+		});
 
 		// 3. Fetch fresh data from Supabase in the background without blocking startup
 		if (connectivity.isOnline) {
 			this.fetchAndSyncFromSupabase();
 		}
+	}
+
+	private resyncAndEnsureSubscription() {
+		if (!connectivity.isOnline) return;
+		if (!this.realtimeChannel || this.channelBroken) {
+			if (this.realtimeChannel) {
+				supabase.removeChannel(this.realtimeChannel);
+				this.realtimeChannel = null;
+			}
+			this.channelBroken = false;
+			this.setupSubscription();
+		}
+		this.fetchAndSyncFromSupabase();
 	}
 
 	// ------------------------------------------------------------------
@@ -79,64 +99,71 @@ class GlobalState {
 	// Fetch fresh data from Supabase and merge safely (Conflict Resolution)
 	// ------------------------------------------------------------------
 	async fetchAndSyncFromSupabase() {
-		this.syncing = true;
-		try {
-			const { data: serverTasks, error } = await supabase.rpc('get_tehtavat_with_latest_suoritus');
+		if (this.fetchPromise) return this.fetchPromise;
 
-			if (error) {
-				console.error('[GlobalState] Error fetching from Supabase:', error);
-				return;
+		this.fetchPromise = (async () => {
+			this.syncing = true;
+			try {
+				const { data: serverTasks, error } = await supabase.rpc('get_tehtavat_with_latest_suoritus');
+
+				if (error) {
+					console.error('[GlobalState] Error fetching from Supabase:', error);
+					return;
+				}
+
+				if (!serverTasks) return;
+
+				// Get set of IDs that have pending offline mutations
+				const pendingIds = await getPendingMutationIds('tehtavat');
+
+				// Merge strategy:
+				// 1. Do NOT touch records with pending mutations (local changes have precedence)
+				// 2. Insert or update server tasks that have no pending local edits
+				// 3. Remove local tasks that are missing on the server unless they are pending creation
+				const serverIds = new Set<number>();
+
+				await db.transaction('rw', db.tehtavat, async () => {
+					for (const serverTask of serverTasks) {
+						serverIds.add(serverTask.id);
+
+						// If user edited this task offline and it hasn't synced yet, preserve local version
+						if (pendingIds.has(serverTask.id)) {
+							continue;
+						}
+
+						const record: Tehtava = {
+							id: serverTask.id,
+							nimi: serverTask.nimi,
+							suoritusvali: serverTask.suoritusvali,
+							kertasuoritus: serverTask.kertasuoritus,
+							created_at: serverTask.created_at,
+							edellinen_suoritus: serverTask.edellinen_suoritus ?? null
+						};
+
+						await db.tehtavat.put(record);
+					}
+
+					// Check existing local records
+					const currentLocal = await db.tehtavat.toArray();
+					for (const localTask of currentLocal) {
+						// If missing on server, only delete if not pending local creation or pending update
+						if (!serverIds.has(localTask.id) && !pendingIds.has(localTask.id)) {
+							await db.tehtavat.delete(localTask.id);
+						}
+					}
+				});
+
+				// Reload fresh merged state from IndexedDB
+				await this.loadFromIDB();
+			} catch (err) {
+				console.error('[GlobalState] Unexpected error during sync:', err);
+			} finally {
+				this.syncing = false;
+				this.fetchPromise = null;
 			}
+		})();
 
-			if (!serverTasks) return;
-
-			// Get set of IDs that have pending offline mutations
-			const pendingIds = await getPendingMutationIds('tehtavat');
-
-			// Merge strategy:
-			// 1. Do NOT touch records with pending mutations (local changes have precedence)
-			// 2. Insert or update server tasks that have no pending local edits
-			// 3. Remove local tasks that are missing on the server unless they are pending creation
-			const serverIds = new Set<number>();
-
-			await db.transaction('rw', db.tehtavat, async () => {
-				for (const serverTask of serverTasks) {
-					serverIds.add(serverTask.id);
-
-					// If user edited this task offline and it hasn't synced yet, preserve local version
-					if (pendingIds.has(serverTask.id)) {
-						continue;
-					}
-
-					const record: Tehtava = {
-						id: serverTask.id,
-						nimi: serverTask.nimi,
-						suoritusvali: serverTask.suoritusvali,
-						kertasuoritus: serverTask.kertasuoritus,
-						created_at: serverTask.created_at,
-						edellinen_suoritus: serverTask.edellinen_suoritus ?? null
-					};
-
-					await db.tehtavat.put(record);
-				}
-
-				// Check existing local records
-				const currentLocal = await db.tehtavat.toArray();
-				for (const localTask of currentLocal) {
-					// If missing on server, only delete if not pending local creation or pending update
-					if (!serverIds.has(localTask.id) && !pendingIds.has(localTask.id)) {
-						await db.tehtavat.delete(localTask.id);
-					}
-				}
-			});
-
-			// Reload fresh merged state from IndexedDB
-			await this.loadFromIDB();
-		} catch (err) {
-			console.error('[GlobalState] Unexpected error during sync:', err);
-		} finally {
-			this.syncing = false;
-		}
+		return this.fetchPromise;
 	}
 
 	// ------------------------------------------------------------------
@@ -541,15 +568,35 @@ class GlobalState {
 				this.updateStateAndSort();
 				await db.tehtavat.delete(payload.old.id);
 			})
-			.subscribe();
+			.subscribe((status, err) => {
+				if (err) {
+					console.error('[GlobalState] Realtime subscription error:', err);
+				}
+				if (status === 'SUBSCRIBED') {
+					if (this.hasSubscribedOnce) {
+						this.fetchAndSyncFromSupabase();
+					}
+					this.hasSubscribedOnce = true;
+					this.channelBroken = false;
+				} else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+					console.warn('[GlobalState] Realtime channel state:', status);
+					this.channelBroken = true;
+				}
+			});
 	}
 
 	cleanup() {
 		if (this.realtimeChannel) {
 			supabase.removeChannel(this.realtimeChannel);
+			this.realtimeChannel = null;
 		}
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();
+			this.unsubscribeSync = null;
+		}
+		if (this.unsubscribeResume) {
+			this.unsubscribeResume();
+			this.unsubscribeResume = null;
 		}
 	}
 }

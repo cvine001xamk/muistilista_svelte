@@ -10,12 +10,26 @@ import { flushSyncQueue, getPendingCount, requestBackgroundSync } from './syncQu
 class Connectivity {
 	isOnline = $state(typeof navigator !== 'undefined' ? navigator.onLine : true);
 	pendingSync = $state(0);
-	private flushTimeout: ReturnType<typeof setTimeout> | null = null;
-	private onlineListeners = new Set<() => void>();
+	private resumeListeners = new Set<() => void>();
+	private lastResumeNotifyAt = 0;
 
-	onOnline(listener: () => void): () => void {
-		this.onlineListeners.add(listener);
-		return () => this.onlineListeners.delete(listener);
+	onResumeOrOnline(listener: () => void): () => void {
+		this.resumeListeners.add(listener);
+		return () => this.resumeListeners.delete(listener);
+	}
+
+	private notifyResumeListeners(force = false) {
+		const now = Date.now();
+		if (!force && now - this.lastResumeNotifyAt < 1500) return;
+		this.lastResumeNotifyAt = now;
+
+		for (const listener of this.resumeListeners) {
+			try {
+				listener();
+			} catch (err) {
+				console.error('[Connectivity] Error in resume listener:', err);
+			}
+		}
 	}
 
 	constructor() {
@@ -23,14 +37,23 @@ class Connectivity {
 
 		window.addEventListener('online', () => this.handleOnline());
 		window.addEventListener('offline', () => this.handleOffline());
-		document.addEventListener('visibilitychange', () => {
-			if (document.visibilityState === 'visible' && navigator.onLine) {
+
+		const handleResume = () => {
+			if (typeof navigator !== 'undefined' && navigator.onLine) {
 				this.isOnline = true;
 				if (this.pendingSync > 0) {
 					this.flushQueue();
 				}
+				this.notifyResumeListeners();
+			}
+		};
+
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible') {
+				handleResume();
 			}
 		});
+		window.addEventListener('focus', handleResume);
 
 		// Listen for Service Worker background sync wake-up
 		if ('serviceWorker' in navigator) {
@@ -62,18 +85,12 @@ class Connectivity {
 		this.isOnline = true;
 		console.log('[Connectivity] Online — flushing sync queue…');
 		await this.flushQueue();
-		for (const listener of this.onlineListeners) {
-			try {
-				listener();
-			} catch (err) {
-				console.error('[Connectivity] Error in online listener:', err);
-			}
-		}
+		this.notifyResumeListeners(true);
 	}
 
-	async flushQueue() {
+	async flushQueue(force = false) {
 		try {
-			await flushSyncQueue();
+			await flushSyncQueue(force);
 		} catch (err) {
 			console.error('[Connectivity] Error during flushQueue:', err);
 		} finally {
@@ -86,25 +103,22 @@ class Connectivity {
 		console.log('[Connectivity] Offline');
 	}
 
-	/** Call after enqueuing a new mutation to bump the counter, register background sync, and auto-retry if online. */
+	/** Call after enqueuing a new mutation to bump the counter, register background sync, and flush immediately if online. */
 	async refreshPendingCount() {
 		this.pendingSync = await getPendingCount();
 		requestBackgroundSync();
 
-		// If online, trigger flushQueue shortly so mutations don't linger in the queue
 		if (this.isOnline && this.pendingSync > 0) {
-			if (this.flushTimeout) clearTimeout(this.flushTimeout);
-			this.flushTimeout = setTimeout(() => {
-				this.flushQueue();
-			}, 500);
+			void this.flushQueue();
 		}
 	}
 
-	/** Force retry flushing pending mutations */
+	/** Force retry flushing pending mutations (bypasses backoff) */
 	async retrySync() {
-		if (this.isOnline) {
-			await this.flushQueue();
+		if (typeof navigator !== 'undefined' && navigator.onLine) {
+			this.isOnline = true;
 		}
+		await this.flushQueue(true);
 	}
 }
 

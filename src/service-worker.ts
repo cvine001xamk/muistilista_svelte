@@ -49,6 +49,10 @@ sw.addEventListener('fetch', (event) => {
 	// ignore non-GET requests
 	if (event.request.method !== 'GET') return;
 
+	// Never intercept or cache external API requests (e.g. Supabase); IndexedDB handles offline data
+	const requestUrl = new URL(event.request.url);
+	if (requestUrl.origin !== sw.location.origin) return;
+
 	async function respond() {
 		const url = new URL(event.request.url);
 		const cache = await caches.open(CACHE);
