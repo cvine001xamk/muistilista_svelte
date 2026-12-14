@@ -8,7 +8,8 @@
 import { db, type SyncQueueEntry, type SyncOperation, type SyncTable } from './db';
 import { supabase } from './supabase';
 
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 100;
+const lastAttemptMap = new Map<number, number>();
 
 type SyncListener = () => void | Promise<void>;
 const syncListeners = new Set<SyncListener>();
@@ -52,6 +53,41 @@ export async function enqueueMutation(
 	requestBackgroundSync();
 }
 
+/**
+ * Update the payload of a queued INSERT (identified by tempId) before it is flushed.
+ * Returns true if a matching queued INSERT was found and updated.
+ */
+export async function updatePendingInsert(
+	table: SyncTable,
+	tempId: number | string,
+	patch: Record<string, unknown>
+): Promise<boolean> {
+	const entries = await db.syncQueue.where('tempId').equals(tempId).toArray();
+	const target = entries.find((e) => e.table === table && e.operation === 'INSERT');
+	if (!target || target.id == null) return false;
+
+	await db.syncQueue.update(target.id, {
+		payload: { ...(target.payload || {}), ...patch }
+	});
+	return true;
+}
+
+/**
+ * Remove a queued INSERT (identified by tempId) if the user deleted the item before it synced.
+ * Returns true if a matching queued INSERT was found and removed.
+ */
+export async function removePendingInsert(
+	table: SyncTable,
+	tempId: number | string
+): Promise<boolean> {
+	const entries = await db.syncQueue.where('tempId').equals(tempId).toArray();
+	const target = entries.find((e) => e.table === table && e.operation === 'INSERT');
+	if (!target || target.id == null) return false;
+
+	await db.syncQueue.delete(target.id);
+	lastAttemptMap.delete(target.id);
+	return true;
+}
 // ----------------------------------------------------------------
 // Conflict detection: get IDs of records with pending mutations
 // ----------------------------------------------------------------
@@ -83,15 +119,30 @@ export async function flushSyncQueue(): Promise<void> {
 		let hasProcessedAny = false;
 
 		for (const entry of entries) {
+			// Exponential backoff for retries (10s, 20s, 40s, capped at 60s)
+			if (entry.attempts > 0 && entry.id != null) {
+				const last = lastAttemptMap.get(entry.id) ?? 0;
+				const backoffMs = Math.min(60_000, 10_000 * Math.pow(2, entry.attempts - 1));
+				if (Date.now() - last < backoffMs) {
+					continue;
+				}
+			}
+
+			if (entry.id != null) {
+				lastAttemptMap.set(entry.id, Date.now());
+			}
+
 			const success = await replayEntry(entry);
 			if (success) {
 				await db.syncQueue.delete(entry.id!);
+				if (entry.id != null) lastAttemptMap.delete(entry.id);
 				hasProcessedAny = true;
 			} else {
 				// Increment attempts; if too many, abandon
 				if (entry.attempts + 1 >= MAX_ATTEMPTS) {
 					console.warn('[SyncQueue] Max attempts reached, discarding entry:', entry);
 					await db.syncQueue.delete(entry.id!);
+					if (entry.id != null) lastAttemptMap.delete(entry.id);
 					hasProcessedAny = true;
 				} else {
 					await db.syncQueue.update(entry.id!, { attempts: entry.attempts + 1 });

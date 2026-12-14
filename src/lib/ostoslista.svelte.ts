@@ -7,7 +7,13 @@
 
 import { supabase } from '$lib/supabase';
 import { db } from '$lib/db';
-import { enqueueMutation, getPendingMutationIds, onSyncComplete } from '$lib/syncQueue';
+import {
+	enqueueMutation,
+	getPendingMutationIds,
+	onSyncComplete,
+	removePendingInsert,
+	updatePendingInsert
+} from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
@@ -17,7 +23,14 @@ class OstoslistaState {
 	isLoading = $state(false);
 	error = $state<string | null>(null);
 	private realtimeChannel: RealtimeChannel | null = null;
+	private channelBroken = false;
+	private hasSubscribedOnce = false;
 	private unsubscribeSync: (() => void) | null = null;
+	private unsubscribeOnline: (() => void) | null = null;
+	private pendingInserts = new Map<string, Promise<string | null>>();
+	private fetchPromise: Promise<void> | null = null;
+	private onVisibilityChange: (() => void) | null = null;
+	private onWindowFocus: (() => void) | null = null;
 
 	constructor() {
 		this.unsubscribeSync = onSyncComplete(() => {
@@ -26,19 +39,66 @@ class OstoslistaState {
 	}
 
 	async init() {
-		if (this.initialized) return;
+		if (this.initialized) {
+			// Already initialized (e.g. navigating back to /ostoslista):
+			// ensure Realtime is healthy and catch up on any missed changes.
+			if (connectivity.isOnline) {
+				this.resyncAndEnsureSubscription();
+			}
+			return;
+		}
 		this.initialized = true;
 
 		// 1. Load cached items from IndexedDB immediately (instant, <5ms)
 		await this.loadFromIDB();
 
-		// 2. Setup real-time updates
+		// 2. Setup real-time updates and mobile lifecycle listeners
 		this.setupSubscription();
+		this.setupLifecycleListeners();
 
 		// 3. Fetch fresh items from Supabase in background without blocking
 		if (connectivity.isOnline) {
 			this.fetchAndSyncFromSupabase();
 		}
+	}
+
+	private setupLifecycleListeners() {
+		if (typeof window === 'undefined') return;
+
+		this.unsubscribeOnline = connectivity.onOnline(() => {
+			this.resyncAndEnsureSubscription();
+		});
+
+		this.onVisibilityChange = () => {
+			if (document.visibilityState === 'visible' && connectivity.isOnline) {
+				this.resyncAndEnsureSubscription();
+			}
+		};
+		document.addEventListener('visibilitychange', this.onVisibilityChange);
+
+		this.onWindowFocus = () => {
+			if (connectivity.isOnline) {
+				this.resyncAndEnsureSubscription();
+			}
+		};
+		window.addEventListener('focus', this.onWindowFocus);
+	}
+
+	private resyncAndEnsureSubscription() {
+		if (!connectivity.isOnline) return;
+		if (!this.realtimeChannel || this.channelBroken) {
+			this.reconnectSubscription();
+		}
+		this.fetchAndSyncFromSupabase();
+	}
+
+	private reconnectSubscription() {
+		if (this.realtimeChannel) {
+			supabase.removeChannel(this.realtimeChannel);
+			this.realtimeChannel = null;
+		}
+		this.channelBroken = false;
+		this.setupSubscription();
 	}
 
 	async loadFromIDB() {
@@ -67,58 +127,65 @@ class OstoslistaState {
 	}
 
 	async fetchAndSyncFromSupabase() {
-		this.isLoading = true;
-		try {
-			// Supabase ostokset schema: id (int), nimi (text), completed (boolean), created_at (timestamptz)
-			const { data, error } = await supabase
-				.from('ostokset')
-				.select('*')
-				.order('created_at', { ascending: false });
+		if (this.fetchPromise) return this.fetchPromise;
 
-			if (error) {
-				console.error('[OstoslistaState] Error fetching from Supabase:', error);
-				return;
+		this.fetchPromise = (async () => {
+			this.isLoading = true;
+			try {
+				// Supabase ostokset schema: id (int), nimi (text), completed (boolean), created_at (timestamptz)
+				const { data, error } = await supabase
+					.from('ostokset')
+					.select('*')
+					.order('created_at', { ascending: false });
+
+				if (error) {
+					console.error('[OstoslistaState] Error fetching from Supabase:', error);
+					return;
+				}
+
+				if (!data) return;
+
+				const pendingIds = await getPendingMutationIds('ostokset');
+				const serverIds = new Set<string>();
+
+				await db.transaction('rw', db.ostokset, async () => {
+					for (const serverItem of data) {
+						const strId = String(serverItem.id);
+						serverIds.add(strId);
+						if (pendingIds.has(strId) || pendingIds.has(serverItem.id)) {
+							continue; // Preserve local uncommitted edits
+						}
+						const ostosItem: Ostos = {
+							id: strId,
+							nimi: serverItem.nimi,
+							maara: serverItem.maara ?? null,
+							completed: serverItem.completed ?? false,
+							created_at: serverItem.created_at
+						};
+						await db.ostokset.put(ostosItem);
+					}
+
+					// Clean up deleted items from local store (ignore pending temp items)
+					const currentLocal = await db.ostokset.toArray();
+					for (const localItem of currentLocal) {
+						const localStrId = String(localItem.id);
+						if (localStrId.startsWith('temp_')) continue;
+						if (!serverIds.has(localStrId) && !pendingIds.has(localItem.id) && !pendingIds.has(localStrId)) {
+							await db.ostokset.delete(localItem.id);
+						}
+					}
+				});
+
+				await this.loadFromIDB();
+			} catch (err) {
+				console.error('[OstoslistaState] Unexpected fetch error:', err);
+			} finally {
+				this.isLoading = false;
+				this.fetchPromise = null;
 			}
+		})();
 
-			if (!data) return;
-
-			const pendingIds = await getPendingMutationIds('ostokset');
-			const serverIds = new Set<string>();
-
-			await db.transaction('rw', db.ostokset, async () => {
-				for (const serverItem of data) {
-					const strId = String(serverItem.id);
-					serverIds.add(strId);
-					if (pendingIds.has(strId) || pendingIds.has(serverItem.id)) {
-						continue; // Preserve local uncommitted edits
-					}
-					const ostosItem: Ostos = {
-						id: strId,
-						nimi: serverItem.nimi,
-						maara: serverItem.maara ?? null,
-						completed: serverItem.completed ?? false,
-						created_at: serverItem.created_at
-					};
-					await db.ostokset.put(ostosItem);
-				}
-
-				// Clean up deleted items from local store (ignore pending temp items)
-				const currentLocal = await db.ostokset.toArray();
-				for (const localItem of currentLocal) {
-					const localStrId = String(localItem.id);
-					if (localStrId.startsWith('temp_')) continue;
-					if (!serverIds.has(localStrId) && !pendingIds.has(localItem.id) && !pendingIds.has(localStrId)) {
-						await db.ostokset.delete(localItem.id);
-					}
-				}
-			});
-
-			await this.loadFromIDB();
-		} catch (err) {
-			console.error('[OstoslistaState] Unexpected fetch error:', err);
-		} finally {
-			this.isLoading = false;
-		}
+		return this.fetchPromise;
 	}
 
 	async addItem(nimi: string, maara?: string): Promise<{ error: unknown }> {
@@ -142,30 +209,49 @@ class OstoslistaState {
 		const payload = { nimi, maara: trimmedMaara, completed: false };
 
 		if (connectivity.isOnline) {
-			const { data, error } = await supabase
-				.from('ostokset')
-				.insert([payload])
-				.select();
+			const insertPromise = (async (): Promise<string | null> => {
+				const { data, error } = await supabase
+					.from('ostokset')
+					.insert([payload])
+					.select();
 
-			if (error) {
-				console.error('[OstoslistaState] Error adding item, queueing:', error);
-				await enqueueMutation('ostokset', 'INSERT', payload, undefined, tempId);
-				await connectivity.refreshPendingCount();
-				return { error: null };
-			}
+				if (error) {
+					console.error('[OstoslistaState] Error adding item, queueing:', error);
+					await enqueueMutation('ostokset', 'INSERT', payload, undefined, tempId);
+					await connectivity.refreshPendingCount();
+					return null;
+				}
 
-			if (data && data.length > 0) {
-				const inserted = data[0];
-				const syncedItem: Ostos = {
-					id: String(inserted.id),
-					nimi: inserted.nimi,
-					maara: inserted.maara ?? null,
-					completed: inserted.completed ?? false,
-					created_at: inserted.created_at
-				};
-				await db.ostokset.delete(tempId);
-				await db.ostokset.put(syncedItem);
-				this.items = this.items.map((i) => (i.id === tempId ? syncedItem : i));
+				if (data && data.length > 0) {
+					const inserted = data[0];
+					const serverId = String(inserted.id);
+					const syncedItem: Ostos = {
+						id: serverId,
+						nimi: inserted.nimi,
+						maara: inserted.maara ?? null,
+						completed: inserted.completed ?? false,
+						created_at: inserted.created_at
+					};
+					await db.ostokset.delete(tempId);
+					await db.ostokset.put(syncedItem);
+					// Avoid duplicate if Realtime INSERT already added serverId
+					const alreadyHasServerItem = this.items.some((i) => i.id === serverId);
+					if (alreadyHasServerItem) {
+						this.items = this.items.filter((i) => i.id !== tempId);
+					} else {
+						this.items = this.items.map((i) => (i.id === tempId ? syncedItem : i));
+					}
+					return serverId;
+				}
+
+				return null;
+			})();
+
+			this.pendingInserts.set(tempId, insertPromise);
+			try {
+				await insertPromise;
+			} finally {
+				this.pendingInserts.delete(tempId);
 			}
 
 			return { error: null };
@@ -173,6 +259,46 @@ class OstoslistaState {
 			await enqueueMutation('ostokset', 'INSERT', payload, undefined, tempId);
 			await connectivity.refreshPendingCount();
 			return { error: null };
+		}
+	}
+
+	private async resolveTempId(tempId: string): Promise<string | null> {
+		const inFlight = this.pendingInserts.get(tempId);
+		if (!inFlight) return null;
+		try {
+			return await inFlight;
+		} catch {
+			return null;
+		}
+	}
+
+	private async syncUpdate(item: Ostos, payload: Record<string, unknown>): Promise<void> {
+		let targetId = String(item.id);
+		if (targetId.startsWith('temp_')) {
+			const resolved = await this.resolveTempId(targetId);
+			if (!resolved) {
+				await updatePendingInsert('ostokset', targetId, payload);
+				return;
+			}
+			targetId = resolved;
+			const reconciled = { ...item, id: targetId };
+			await db.ostokset.delete(item.id);
+			await db.ostokset.put(reconciled);
+			this.items = this.items.map((i) =>
+				i.id === item.id || i.id === targetId ? reconciled : i
+			);
+		}
+
+		if (connectivity.isOnline) {
+			const { error } = await supabase.from('ostokset').update(payload).eq('id', targetId);
+			if (error) {
+				console.error('[OstoslistaState] Error updating item, queueing:', error);
+				await enqueueMutation('ostokset', 'UPDATE', payload, targetId);
+				await connectivity.refreshPendingCount();
+			}
+		} else {
+			await enqueueMutation('ostokset', 'UPDATE', payload, targetId);
+			await connectivity.refreshPendingCount();
 		}
 	}
 
@@ -186,17 +312,23 @@ class OstoslistaState {
 		// 2. Persist to IDB and Supabase/queue
 		for (const item of completedItems) {
 			await db.ostokset.delete(item.id);
-			if (String(item.id).startsWith('temp_')) {
-				continue;
+			let targetId = String(item.id);
+			if (targetId.startsWith('temp_')) {
+				const resolved = await this.resolveTempId(targetId);
+				if (!resolved) {
+					await removePendingInsert('ostokset', targetId);
+					continue;
+				}
+				targetId = resolved;
 			}
 			if (connectivity.isOnline) {
-				const { error } = await supabase.from('ostokset').delete().eq('id', item.id);
+				const { error } = await supabase.from('ostokset').delete().eq('id', targetId);
 				if (error) {
 					console.error('[OstoslistaState] Error removing completed item, queueing:', error);
-					await enqueueMutation('ostokset', 'DELETE', undefined, item.id);
+					await enqueueMutation('ostokset', 'DELETE', undefined, targetId);
 				}
 			} else {
-				await enqueueMutation('ostokset', 'DELETE', undefined, item.id);
+				await enqueueMutation('ostokset', 'DELETE', undefined, targetId);
 			}
 		}
 		await connectivity.refreshPendingCount();
@@ -215,31 +347,9 @@ class OstoslistaState {
 		// 2. Persist to IDB
 		await db.ostokset.put(updatedItem);
 
-		// If this is still a temporary local item, avoid querying server with temp ID
-		if (String(item.id).startsWith('temp_')) {
-			return { error: null };
-		}
-
-		const payload = { completed: newCompleted };
-
-		if (connectivity.isOnline) {
-			const { error } = await supabase
-				.from('ostokset')
-				.update(payload)
-				.eq('id', item.id);
-
-			if (error) {
-				console.error('[OstoslistaState] Error toggling item, queueing:', error);
-				await enqueueMutation('ostokset', 'UPDATE', payload, item.id);
-				await connectivity.refreshPendingCount();
-				return { error: null };
-			}
-			return { error: null };
-		} else {
-			await enqueueMutation('ostokset', 'UPDATE', payload, item.id);
-			await connectivity.refreshPendingCount();
-			return { error: null };
-		}
+		// 3. Sync to Supabase or update pending queue entry
+		await this.syncUpdate(updatedItem, { completed: newCompleted });
+		return { error: null };
 	}
 
 	async updateItem(item: Ostos): Promise<{ error: unknown }> {
@@ -249,27 +359,10 @@ class OstoslistaState {
 		// 2. Persist to IDB
 		await db.ostokset.put(item);
 
-		if (String(item.id).startsWith('temp_')) {
-			return { error: null };
-		}
-
+		// 3. Sync to Supabase or update pending queue entry
 		const payload = { nimi: item.nimi, maara: item.maara ?? null, completed: item.completed };
-
-		if (connectivity.isOnline) {
-			const { error } = await supabase.from('ostokset').update(payload).eq('id', item.id);
-
-			if (error) {
-				console.error('[OstoslistaState] Error updating item, queueing:', error);
-				await enqueueMutation('ostokset', 'UPDATE', payload, item.id);
-				await connectivity.refreshPendingCount();
-				return { error: null };
-			}
-			return { error: null };
-		} else {
-			await enqueueMutation('ostokset', 'UPDATE', payload, item.id);
-			await connectivity.refreshPendingCount();
-			return { error: null };
-		}
+		await this.syncUpdate(item, payload);
+		return { error: null };
 	}
 
 	async removeItem(id: string): Promise<{ error: unknown }> {
@@ -279,22 +372,31 @@ class OstoslistaState {
 		// 2. Remove from IDB
 		await db.ostokset.delete(id);
 
-		if (String(id).startsWith('temp_')) {
-			return { error: null };
+		let targetId = String(id);
+		if (targetId.startsWith('temp_')) {
+			const resolved = await this.resolveTempId(targetId);
+			if (!resolved) {
+				await removePendingInsert('ostokset', targetId);
+				await connectivity.refreshPendingCount();
+				return { error: null };
+			}
+			targetId = resolved;
+			await db.ostokset.delete(targetId);
+			this.items = this.items.filter((i) => i.id !== targetId);
 		}
 
 		if (connectivity.isOnline) {
-			const { error } = await supabase.from('ostokset').delete().eq('id', id);
+			const { error } = await supabase.from('ostokset').delete().eq('id', targetId);
 
 			if (error) {
 				console.error('[OstoslistaState] Error removing item, queueing:', error);
-				await enqueueMutation('ostokset', 'DELETE', undefined, id);
+				await enqueueMutation('ostokset', 'DELETE', undefined, targetId);
 				await connectivity.refreshPendingCount();
 				return { error: null };
 			}
 			return { error: null };
 		} else {
-			await enqueueMutation('ostokset', 'DELETE', undefined, id);
+			await enqueueMutation('ostokset', 'DELETE', undefined, targetId);
 			await connectivity.refreshPendingCount();
 			return { error: null };
 		}
@@ -341,7 +443,11 @@ class OstoslistaState {
 								completed: updatedItem.completed ?? (updatedItem.hinta === 1),
 								created_at: updatedItem.created_at
 							};
-							this.items = this.items.map((i) => (i.id === strId ? ostos : i));
+							if (this.items.some((i) => i.id === strId)) {
+								this.items = this.items.map((i) => (i.id === strId ? ostos : i));
+							} else {
+								this.items = [ostos, ...this.items];
+							}
 							await db.ostokset.put(ostos);
 							break;
 						}
@@ -359,15 +465,40 @@ class OstoslistaState {
 				if (err) {
 					console.error('[OstoslistaState] Realtime subscription error:', err);
 				}
+				if (status === 'SUBSCRIBED') {
+					if (this.hasSubscribedOnce) {
+						// Reconnected after a drop — catch up on missed changes
+						this.fetchAndSyncFromSupabase();
+					}
+					this.hasSubscribedOnce = true;
+					this.channelBroken = false;
+				} else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+					console.warn('[OstoslistaState] Realtime channel state:', status);
+					this.channelBroken = true;
+				}
 			});
 	}
 
 	cleanup() {
 		if (this.realtimeChannel) {
 			supabase.removeChannel(this.realtimeChannel);
+			this.realtimeChannel = null;
 		}
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();
+			this.unsubscribeSync = null;
+		}
+		if (this.unsubscribeOnline) {
+			this.unsubscribeOnline();
+			this.unsubscribeOnline = null;
+		}
+		if (typeof document !== 'undefined' && this.onVisibilityChange) {
+			document.removeEventListener('visibilitychange', this.onVisibilityChange);
+			this.onVisibilityChange = null;
+		}
+		if (typeof window !== 'undefined' && this.onWindowFocus) {
+			window.removeEventListener('focus', this.onWindowFocus);
+			this.onWindowFocus = null;
 		}
 	}
 }

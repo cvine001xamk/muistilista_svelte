@@ -11,12 +11,26 @@ class Connectivity {
 	isOnline = $state(typeof navigator !== 'undefined' ? navigator.onLine : true);
 	pendingSync = $state(0);
 	private flushTimeout: ReturnType<typeof setTimeout> | null = null;
+	private onlineListeners = new Set<() => void>();
+
+	onOnline(listener: () => void): () => void {
+		this.onlineListeners.add(listener);
+		return () => this.onlineListeners.delete(listener);
+	}
 
 	constructor() {
 		if (typeof window === 'undefined') return;
 
 		window.addEventListener('online', () => this.handleOnline());
 		window.addEventListener('offline', () => this.handleOffline());
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible' && navigator.onLine) {
+				this.isOnline = true;
+				if (this.pendingSync > 0) {
+					this.flushQueue();
+				}
+			}
+		});
 
 		// Listen for Service Worker background sync wake-up
 		if ('serviceWorker' in navigator) {
@@ -48,6 +62,13 @@ class Connectivity {
 		this.isOnline = true;
 		console.log('[Connectivity] Online — flushing sync queue…');
 		await this.flushQueue();
+		for (const listener of this.onlineListeners) {
+			try {
+				listener();
+			} catch (err) {
+				console.error('[Connectivity] Error in online listener:', err);
+			}
+		}
 	}
 
 	async flushQueue() {
