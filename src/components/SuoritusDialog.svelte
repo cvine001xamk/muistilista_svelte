@@ -92,7 +92,7 @@
 	onclose={handleClose}
 	onpointerdown={handlePointerDown}
 	onpointerup={handlePointerUp}
-	class="m-auto max-h-[85vh] w-[90vw] max-w-[450px] flex-col gap-4 rounded-xl bg-white p-6 shadow-lg backdrop:bg-black/50"
+	class="m-auto max-h-[85dvh] w-[90vw] max-w-[450px] rounded-xl bg-white p-6 shadow-lg"
 >
 	{#if suoritus}
 		<div class="flex flex-col gap-4">
@@ -144,6 +144,34 @@
 </dialog>
 
 <style>
+	dialog {
+		opacity: 0;
+		transition-property: opacity, transform, display, overlay;
+		transition-duration: 0.25s;
+		transition-timing-function: ease-out;
+		transition-behavior: allow-discrete;
+
+		@media (prefers-reduced-motion: no-preference) {
+			transform: scale(0.95);
+		}
+	}
+
+	dialog[open] {
+		opacity: 1;
+
+		@starting-style {
+			opacity: 0;
+		}
+
+		@media (prefers-reduced-motion: no-preference) {
+			transform: scale(1);
+
+			@starting-style {
+				transform: scale(0.95);
+			}
+		}
+	}
+
 	dialog:modal {
 		overscroll-behavior: contain;
 	}
@@ -151,5 +179,25 @@
 	dialog::backdrop {
 		overflow: hidden;
 		overscroll-behavior: contain;
+		background-color: rgb(0 0 0 / 0);
+		transition-property: background-color, display, overlay;
+		transition-duration: 0.25s;
+		transition-timing-function: ease-out;
+		transition-behavior: allow-discrete;
+	}
+
+	dialog[open]::backdrop {
+		background-color: rgb(0 0 0 / 0.5);
+
+		@starting-style {
+			background-color: rgb(0 0 0 / 0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		dialog,
+		dialog::backdrop {
+			transition-duration: 0.1s;
+		}
 	}
 </style>
