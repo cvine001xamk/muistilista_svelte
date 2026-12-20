@@ -197,7 +197,7 @@
 					{tehtava.nimi}
 				</p>
 				{#if tehtava.kertasuoritus}
-					<div class="flex-shrink-0 rounded-full bg-white/20 p-1.5 backdrop-blur-sm">
+					<div class="flex-shrink-0 rounded-full bg-white/20 p-1.5">
 						<OneIcon />
 					</div>
 				{/if}
@@ -233,8 +233,6 @@
 	}
 
 	.task-card {
-		backdrop-filter: blur(10px);
-		-webkit-backdrop-filter: blur(10px);
 		min-height: 60px;
 		position: relative;
 		overflow: hidden;

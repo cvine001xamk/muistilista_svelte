@@ -233,39 +233,6 @@
 </nav>
 
 <style>
-	@keyframes flicker {
-		0% {
-			opacity: 1;
-			filter: drop-shadow(0 0 8px #fbbf24);
-		}
-		50% {
-			opacity: 0.85;
-			filter: drop-shadow(0 0 14px #fbbf24);
-		}
-		100% {
-			opacity: 1;
-			filter: drop-shadow(0 0 8px #fbbf24);
-		}
-	}
-
-	@keyframes glow {
-		0% {
-			filter: drop-shadow(0 0 10px #fbbf24);
-		}
-		50% {
-			filter: drop-shadow(0 0 22px #fbbf24);
-		}
-		100% {
-			filter: drop-shadow(0 0 10px #fbbf24);
-		}
-	}
-
-	.neon {
-		animation:
-			flicker 1.5s infinite alternate,
-			glow 2s infinite ease-in-out;
-	}
-
 	/* Mobile Navigation Styles */
 	.nav-item {
 		display: flex;

@@ -78,7 +78,7 @@ src/
 - [ ] Unify `tempId` format across `tehtavat` (currently `Date.now()` numbers) and `ostokset` (`temp_*` strings).
 - [ ] Route `state.svelte.ts` and `completions.svelte.ts` writes through the same queue-first `enqueueMutation()` + `connectivity.refreshPendingCount()` pattern as `ostoslista.svelte.ts` (removes duplicated online/offline branches).
 - [ ] Extract shared dialog logic/CSS (`isOutside`, pointer handlers, `confirmPoista` timeout, `<dialog>` styles) from `TehtavaDialog.svelte` and `SuoritusDialog.svelte`, and replace `writable(false)` stores with `$bindable(false)`.
-- [ ] Deduplicate the user pill, sign-out button, and notification bell markup in `Navigaatio.svelte`, and define `.neon` once in `app.css`.
+- [~] Deduplicate the user pill, sign-out button, and notification bell markup in `Navigaatio.svelte` *(pending)* — `.neon` defined once in `app.css` *(done)*.
 - [x] Remove `:global(body)` font override in `src/routes/sesongissa/+page.svelte` so `Gabarito` stays consistent.
 - [ ] Audit `.env` / secrets handling (ensure keys are environment-only and rotate any exposed keys).
 
@@ -91,8 +91,8 @@ src/
 - [ ] In `completions.svelte.ts`, stop calling `globalState.fetchAndSyncFromSupabase()` unconditionally before remote `UPDATE`/`DELETE` completes (and while offline).
 - [ ] In `connectivity.svelte.ts`, replace the always-on `setInterval(..., 10000)` with a timer scheduled only while `pendingSync > 0`.
 - [ ] In `GlobalState.updateStateAndSort()`, use `.toSorted()` instead of mutating in place + `[...this.tehtavat]`.
-- [ ] Remove stacked `backdrop-filter` blur layers from scrollable list items (`Tehtavarivi.svelte` and `ostoslista/+page.svelte`).
-- [ ] Replace the two infinite `filter: drop-shadow(...)` animations on `.neon` with a static `text-shadow` or single `opacity`-only animation (wrapped in `prefers-reduced-motion: no-preference`).
+- [x] Remove stacked `backdrop-filter` blur layers from scrollable list items (`Tehtavarivi.svelte` and `ostoslista/+page.svelte`).
+- [x] Replace the two infinite `filter: drop-shadow(...)` animations on `.neon` with a static `text-shadow` or single `opacity`-only animation (wrapped in `prefers-reduced-motion: no-preference`).
 
 ### Accessibility & Web Platform Polish
 

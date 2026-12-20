@@ -516,7 +516,7 @@
 					ondragover={isDraggable ? (e) => onDragOver(e, strId) : undefined}
 					ondrop={isDraggable ? (e) => onDrop(e, strId) : undefined}
 					ondragend={onDragEnd}
-					class="group flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 shadow-md backdrop-blur-md transition-all
+					class="group flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 shadow-md transition-all
 					{item.completed
 						? 'border-white/5 bg-white/5 opacity-60'
 						: 'border-white/15 bg-white/15 hover:border-white/25 hover:bg-white/20'}
@@ -624,7 +624,7 @@
 							</span>
 							{#if item.maara}
 								<span
-									class="rounded-lg border border-white/10 bg-white/15 px-2 py-0.5 text-xs font-semibold text-white/90 backdrop-blur-sm
+									class="rounded-lg border border-white/10 bg-white/15 px-2 py-0.5 text-xs font-semibold text-white/90
 									{item.completed ? 'line-through opacity-50' : ''}"
 								>
 									{item.maara}
