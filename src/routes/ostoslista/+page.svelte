@@ -6,9 +6,6 @@
 	import ShoppingIcon from '$lib/icons/ShoppingIcon.svelte';
 	import { ostoslistaState } from '$lib/ostoslista.svelte';
 	import { toastState } from '$lib/toast.svelte';
-	import type { PageData } from './$types';
-
-	let { data }: { data: PageData } = $props();
 
 	$effect(() => {
 		ostoslistaState.init();
@@ -90,11 +87,7 @@
 		loadRecentItems();
 	});
 
-	const allItems = $derived(
-		ostoslistaState.items.length > 0 || ostoslistaState.initialized
-			? ostoslistaState.items
-			: (data.items ?? [])
-	);
+	const allItems = $derived(ostoslistaState.items);
 
 	const uncompletedItems = $derived(allItems.filter((item) => !item.completed));
 	const completedItems = $derived(allItems.filter((item) => item.completed));

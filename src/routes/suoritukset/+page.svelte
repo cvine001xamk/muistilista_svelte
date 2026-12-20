@@ -1,12 +1,9 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition';
 	import { completionsState } from '$lib/completions.svelte';
-	import type { PageData } from './$types';
 
 	import SuoritusDialog from '../../components/SuoritusDialog.svelte';
 	import { writable } from 'svelte/store';
-
-	let { data }: { data: PageData } = $props();
 
 	// Initialize completionsState
 	$effect(() => {
@@ -24,12 +21,7 @@
 		dialogOpen.set(true);
 	}
 
-	// Use completionsState.suoritukset if populated, otherwise data.suoritukset from SSR
-	const activeSuoritukset = $derived(
-		completionsState.suoritukset.length > 0 || completionsState.initialized
-			? completionsState.suoritukset
-			: (data.suoritukset ?? [])
-	);
+	const activeSuoritukset = $derived(completionsState.suoritukset);
 
 	const sortedSuoritukset = $derived(
 		activeSuoritukset.toSorted(

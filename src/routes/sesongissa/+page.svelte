@@ -256,21 +256,3 @@
 		<footer class="mt-12 text-center text-sm text-slate-400">Satokausikalenteri 2025</footer>
 	</main>
 </div>
-
-<style>
-	/* Optional global styles for body font */
-	:global(body) {
-		font-family:
-			system-ui,
-			-apple-system,
-			BlinkMacSystemFont,
-			'Segoe UI',
-			Roboto,
-			Oxygen,
-			Ubuntu,
-			Cantarell,
-			'Open Sans',
-			'Helvetica Neue',
-			sans-serif;
-	}
-</style>

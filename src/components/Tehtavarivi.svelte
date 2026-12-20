@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { fi } from 'date-fns/locale';
-	import { formatDistanceToNow } from 'date-fns';
 	import OneIcon from '../lib/icons/MUIOneIcon.svelte';
 	import TehtavaDialog from './TehtavaDialog.svelte';
 	import { globalState } from '$lib/state.svelte';
@@ -30,14 +28,22 @@
 		}
 	});
 
-	let aikaJaljellaText: string = $derived.by(() => {
-		if (tehtava.remainingTime > 0) {
-			const futureDate = new Date(Date.now() + tehtava.remainingTime * 24 * 60 * 60 * 1000);
-			return formatDistanceToNow(futureDate, { locale: fi });
-		} else {
-			return 'Suoritusaika on umpeutunut';
-		}
-	});
+	function formatRemainingFi(days: number): string {
+		if (days <= 0) return 'Suoritusaika on umpeutunut';
+		const minutes = Math.round(days * 24 * 60);
+		if (minutes < 1) return 'alle minuutti';
+		if (minutes < 60) return minutes === 1 ? '1 minuutti' : `${minutes} minuuttia`;
+		const hours = Math.round(days * 24);
+		if (hours < 24) return hours === 1 ? '1 tunti' : `${hours} tuntia`;
+		const roundedDays = Math.round(days);
+		if (roundedDays < 30) return roundedDays === 1 ? '1 päivä' : `${roundedDays} päivää`;
+		const months = Math.round(roundedDays / 30);
+		if (months < 12) return months === 1 ? 'noin 1 kuukausi' : `noin ${months} kuukautta`;
+		const years = Math.round(roundedDays / 365);
+		return years === 1 ? 'noin 1 vuosi' : `noin ${years} vuotta`;
+	}
+
+	let aikaJaljellaText: string = $derived(formatRemainingFi(tehtava.remainingTime));
 
 	let edellinenSuoritusText: string = $derived.by(() => {
 		if (tehtava.edellinenSuoritus) {

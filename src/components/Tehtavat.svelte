@@ -7,21 +7,17 @@
 	import PlusIcon from '$lib/icons/PlusIcon.svelte';
 	import { globalState } from '$lib/state.svelte';
 
-	let { initialTehtavat }: { initialTehtavat: EnrichedTehtava[] } = $props();
-
 	let searchTerm = $state<string>('');
 
-	const source = $derived(globalState.initialized ? globalState.tehtavat : (initialTehtavat ?? []));
-
-	const isLoading = $derived(!globalState.initialized && source.length === 0);
+	const isLoading = $derived(!globalState.initialized && globalState.tehtavat.length === 0);
 
 	const filteredTehtavat = $derived.by(() => {
 		if (searchTerm.trim().length > 1) {
-			return source.filter((tehtava) =>
+			return globalState.tehtavat.filter((tehtava) =>
 				tehtava.nimi.toLowerCase().includes(searchTerm.toLowerCase())
 			);
 		}
-		return source;
+		return globalState.tehtavat;
 	});
 </script>
 
