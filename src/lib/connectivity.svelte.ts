@@ -12,6 +12,22 @@ class Connectivity {
 	pendingSync = $state(0);
 	private resumeListeners = new Set<() => void>();
 	private lastResumeNotifyAt = 0;
+	private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+	private scheduleRetry() {
+		if (this.retryTimer) {
+			clearTimeout(this.retryTimer);
+			this.retryTimer = null;
+		}
+		if (this.isOnline && this.pendingSync > 0) {
+			this.retryTimer = setTimeout(() => {
+				this.retryTimer = null;
+				if (this.isOnline && this.pendingSync > 0) {
+					void this.flushQueue();
+				}
+			}, 10_000);
+		}
+	}
 
 	onResumeOrOnline(listener: () => void): () => void {
 		this.resumeListeners.add(listener);
@@ -70,15 +86,10 @@ class Connectivity {
 			this.pendingSync = count;
 			if (count > 0 && this.isOnline) {
 				await this.flushQueue();
+			} else {
+				this.scheduleRetry();
 			}
 		});
-
-		// Periodic background safety retry if mutations remain pending while online
-		setInterval(() => {
-			if (this.isOnline && this.pendingSync > 0) {
-				this.flushQueue();
-			}
-		}, 10000);
 	}
 
 	async handleOnline() {
@@ -95,11 +106,13 @@ class Connectivity {
 			console.error('[Connectivity] Error during flushQueue:', err);
 		} finally {
 			this.pendingSync = await getPendingCount();
+			this.scheduleRetry();
 		}
 	}
 
 	private handleOffline() {
 		this.isOnline = false;
+		this.scheduleRetry();
 		console.log('[Connectivity] Offline');
 	}
 
@@ -110,6 +123,8 @@ class Connectivity {
 
 		if (this.isOnline && this.pendingSync > 0) {
 			void this.flushQueue();
+		} else {
+			this.scheduleRetry();
 		}
 	}
 

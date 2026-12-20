@@ -88,8 +88,8 @@ src/
 - [ ] Compress `static/` images (`logo1024.png` 1.26 MB, `favicon.png` 397 KB, etc.), resize `favicon.png`, and exclude `logo1024.png` from service worker precaching.
 - [ ] Merge the 3 Supabase Realtime channels (`global-tehtavat-changes`, `suoritukset-changes`, `ostokset-changes`) into a single multiplexed channel so `suoritukset` isn't subscribed twice.
 - [ ] Update store `$state` directly in `fetchAndSyncFromSupabase()` instead of calling `loadFromIDB()` to re-read/re-sort everything right after writing to IndexedDB.
-- [ ] In `completions.svelte.ts`, stop calling `globalState.fetchAndSyncFromSupabase()` unconditionally before remote `UPDATE`/`DELETE` completes (and while offline).
-- [ ] In `connectivity.svelte.ts`, replace the always-on `setInterval(..., 10000)` with a timer scheduled only while `pendingSync > 0`.
+- [x] In `completions.svelte.ts`, stop calling `globalState.fetchAndSyncFromSupabase()` unconditionally before remote `UPDATE`/`DELETE` completes (and while offline).
+- [x] In `connectivity.svelte.ts`, replace the always-on `setInterval(..., 10000)` with a timer scheduled only while `pendingSync > 0`.
 - [ ] In `GlobalState.updateStateAndSort()`, use `.toSorted()` instead of mutating in place + `[...this.tehtavat]`.
 - [x] Remove stacked `backdrop-filter` blur layers from scrollable list items (`Tehtavarivi.svelte` and `ostoslista/+page.svelte`).
 - [x] Replace the two infinite `filter: drop-shadow(...)` animations on `.neon` with a static `text-shadow` or single `opacity`-only animation (wrapped in `prefers-reduced-motion: no-preference`).

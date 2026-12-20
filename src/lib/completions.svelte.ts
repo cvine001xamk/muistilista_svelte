@@ -102,9 +102,6 @@ class CompletionsState {
 		// 2. Persist to IDB
 		await db.suoritukset.put(updatedItem);
 
-		// Trigger task remaining time re-fetch if needed
-		globalState.fetchAndSyncFromSupabase();
-
 		if (connectivity.isOnline) {
 			const { error } = await supabase
 				.from('suoritukset')
@@ -117,6 +114,7 @@ class CompletionsState {
 				await connectivity.refreshPendingCount();
 				return { error: null };
 			}
+			globalState.fetchAndSyncFromSupabase();
 			return { error: null };
 		} else {
 			await enqueueMutation('suoritukset', 'UPDATE', { suoritettu: newDateISO }, suoritus.id);
@@ -132,9 +130,6 @@ class CompletionsState {
 		// 2. Remove from IDB
 		await db.suoritukset.delete(id);
 
-		// Refresh tasks
-		globalState.fetchAndSyncFromSupabase();
-
 		if (connectivity.isOnline) {
 			const { error } = await supabase.from('suoritukset').delete().eq('id', id);
 
@@ -144,6 +139,7 @@ class CompletionsState {
 				await connectivity.refreshPendingCount();
 				return { error: null };
 			}
+			globalState.fetchAndSyncFromSupabase();
 			return { error: null };
 		} else {
 			await enqueueMutation('suoritukset', 'DELETE', undefined, id);
