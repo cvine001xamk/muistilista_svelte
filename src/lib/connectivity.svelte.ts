@@ -5,7 +5,12 @@
  * and pending mutation counter.
  */
 
-import { flushSyncQueue, getPendingCount, requestBackgroundSync } from './syncQueue';
+import {
+	flushSyncQueue,
+	getNextRetryDelayMs,
+	getPendingCount,
+	requestBackgroundSync
+} from './syncQueue';
 
 class Connectivity {
 	isOnline = $state(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -13,20 +18,33 @@ class Connectivity {
 	private resumeListeners = new Set<() => void>();
 	private lastResumeNotifyAt = 0;
 	private retryTimer: ReturnType<typeof setTimeout> | null = null;
+	private retryScheduleSeq = 0;
 
-	private scheduleRetry() {
+	private async scheduleRetry() {
+		const seq = ++this.retryScheduleSeq;
 		if (this.retryTimer) {
 			clearTimeout(this.retryTimer);
 			this.retryTimer = null;
 		}
-		if (this.isOnline && this.pendingSync > 0) {
-			this.retryTimer = setTimeout(() => {
-				this.retryTimer = null;
-				if (this.isOnline && this.pendingSync > 0) {
-					void this.flushQueue();
-				}
-			}, 10_000);
-		}
+		if (!this.isOnline || this.pendingSync <= 0) return;
+		if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+		const nextDelay = await getNextRetryDelayMs();
+		if (seq !== this.retryScheduleSeq) return;
+		if (nextDelay == null || !this.isOnline || this.pendingSync <= 0) return;
+		if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+		const delayMs = Math.max(1_000, Math.min(60_000, nextDelay));
+		this.retryTimer = setTimeout(() => {
+			this.retryTimer = null;
+			if (
+				this.isOnline &&
+				this.pendingSync > 0 &&
+				(typeof document === 'undefined' || document.visibilityState !== 'hidden')
+			) {
+				void this.flushQueue();
+			}
+		}, delayMs);
 	}
 
 	onResumeOrOnline(listener: () => void): () => void {
@@ -67,6 +85,8 @@ class Connectivity {
 		document.addEventListener('visibilitychange', () => {
 			if (document.visibilityState === 'visible') {
 				handleResume();
+			} else {
+				void this.scheduleRetry();
 			}
 		});
 		window.addEventListener('focus', handleResume);

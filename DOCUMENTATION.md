@@ -4,14 +4,14 @@ Offline-first, Finnish-language household management PWA built with **SvelteKit 
 
 ## Key Concepts
 
-| Term | Meaning |
-| --- | --- |
-| **Tehtävä** | Recurring or one-time household task |
-| **Suoritus** | Recorded task completion |
-| **Suoritusväli** | Interval in days between completions |
+| Term              | Meaning                               |
+| ----------------- | ------------------------------------- |
+| **Tehtävä**       | Recurring or one-time household task  |
+| **Suoritus**      | Recorded task completion              |
+| **Suoritusväli**  | Interval in days between completions  |
 | **Kertasuoritus** | One-time task (deleted on completion) |
-| **Ostoslista** | Shared shopping list |
-| **Sesongissa** | Finnish seasonal produce calendar |
+| **Ostoslista**    | Shared shopping list                  |
+| **Sesongissa**    | Finnish seasonal produce calendar     |
 
 ## Tech Stack
 
@@ -95,10 +95,10 @@ src/
 
 ### Efficiency & Performance
 
-- [ ] **Scope `onSyncComplete` notifications per table** ([syncQueue.ts](src/lib/syncQueue.ts), [state.svelte.ts](src/lib/state.svelte.ts), [completions.svelte.ts](src/lib/completions.svelte.ts), [ostoslista.svelte.ts](src/lib/ostoslista.svelte.ts)): Currently *any* successful mutation triggers `fetchAndSyncFromSupabase()` on **all 3 stores** simultaneously (e.g., toggling a shopping item re-runs the tasks RPC and fetches 100 completions). Pass a `Set<SyncTable>` of mutated tables to `notifySyncListeners(changedTables)`.
+- [x] **Scope `onSyncComplete` notifications per table** ([syncQueue.ts](src/lib/syncQueue.ts), [state.svelte.ts](src/lib/state.svelte.ts), [completions.svelte.ts](src/lib/completions.svelte.ts), [ostoslista.svelte.ts](src/lib/ostoslista.svelte.ts)): Currently _any_ successful mutation triggers `fetchAndSyncFromSupabase()` on **all 3 stores** simultaneously (e.g., toggling a shopping item re-runs the tasks RPC and fetches 100 completions). Pass a `Set<SyncTable>` of mutated tables to `notifySyncListeners(changedTables)`.
 - [ ] **Batch `clearCompleted()` Undo in `ostoslista`** ([ostoslista/+page.svelte](src/routes/ostoslista/+page.svelte)): Undoing "Poista ostetut" calls `ostoslistaState.addItem()` in a loop, firing N separate `enqueueMutation` + `refreshPendingCount` + `flushQueue` calls. Batch into a single `addItems()` / queue flush.
 - [ ] **Prune & reconcile `ostoslista_sort_order` in `localStorage`** ([ostoslista/+page.svelte](src/routes/ostoslista/+page.svelte), [ostoslista.svelte.ts](src/lib/ostoslista.svelte.ts)): Deleted item IDs stay in `sortOrder` forever, and items reordered while still holding a `temp_*` ID lose their position once reconciled to a server ID. Update `sortOrder` on reconciliation and prune missing IDs.
-- [ ] **Optimize `connectivity.svelte.ts` retry timer** ([connectivity.svelte.ts](src/lib/connectivity.svelte.ts)): Schedule `retryTimer` for the earliest queued entry's actual backoff delay (up to 60s) instead of waking every 10s, and pause retries while `document.visibilityState === 'hidden'`.
+- [x] **Optimize `connectivity.svelte.ts` retry timer** ([connectivity.svelte.ts](src/lib/connectivity.svelte.ts)): Schedule `retryTimer` for the earliest queued entry's actual backoff delay (up to 60s) instead of waking every 10s, and pause retries while `document.visibilityState === 'hidden'`.
 - [ ] **Convert fonts to `.woff2` & fix variable font declaration** ([src/app.css](src/app.css), `src/lib/fonts/`):
   - Convert `Gabarito-VariableFont_wght.ttf` (158 KB) and `Pacifico-Regular.ttf` (315 KB) to `.woff2` (consider subsetting `Pacifico` to Latin + Finnish chars).
   - Declare `font-weight: 400 900` (or actual supported range) on the `Gabarito` variable `@font-face` instead of `font-weight: normal` so browsers don't synthesize bold weights.
@@ -109,25 +109,22 @@ src/
 ### User Experience (UX)
 
 - [ ] **Fix mobile overlap between `ConnectivityBanner` and `ToastContainer`** ([ConnectivityBanner.svelte](src/components/ConnectivityBanner.svelte), [ToastContainer.svelte](src/components/ToastContainer.svelte)): Both use `fixed bottom-20 left-1/2 z-50 -translate-x-1/2` on mobile, so completing a task while offline stacks the Undo toast over the Offline pill. Offset one vertically or render them in a shared bottom stack container.
-- [ ] **Improve task search & filtering** ([Tehtavat.svelte](src/components/Tehtavat.svelte)):
-  - Allow single-character search (currently requires `searchTerm.trim().length > 1`, so typing 1 letter silently does nothing).
-  - Add quick filter chips (*Kaikki*, *Erääntyvät*, *Toistuvat*, *Kertasuoritus*) and show a visible task count.
 - [ ] **Show due-task count badge & clearer navigation** ([Navigaatio.svelte](src/components/Navigaatio.svelte)):
   - Show the `tasksWithLessThanOneDay` badge on desktop navigation too (currently mobile-only).
   - Use distinct icons for **Tehtävät** and **Suoritukset** on mobile bottom nav (both currently use `SheetIcon`).
   - Add an explicit home/tasks link on desktop nav instead of relying only on clicking the logo.
-- [ ] **Surface task details & quick actions in `TehtavaDialog.svelte`** ([TehtavaDialog.svelte](src/components/TehtavaDialog.svelte)): Display *Edellinen suoritus*, *Aikaa jäljellä*, *Suoritusväli*, and *Kertasuoritus* badge, and consider adding a quick *Lykkää* (snooze X days) action. Also add a subtle visual hint for swipe-to-complete on `Tehtavarivi.svelte` for discoverability.
+- [ ] **Surface task details & quick actions in `TehtavaDialog.svelte`** ([TehtavaDialog.svelte](src/components/TehtavaDialog.svelte)): Display _Edellinen suoritus_, _Aikaa jäljellä_, _Suoritusväli_, and _Kertasuoritus_ badge, and consider adding a quick _Lykkää_ (snooze X days) action. Also add a subtle visual hint for swipe-to-complete on `Tehtavarivi.svelte` for discoverability.
 - [ ] **Make active filter visible in `suoritukset/+page.svelte`** ([suoritukset/+page.svelte](src/routes/suoritukset/+page.svelte)): When filtering by task name, render an active filter chip with a clear button (`×`) so users don't have to guess how to unfilter. Add "Lataa lisää" pagination beyond the 100-row cap and consider allowing edits to `suorittaja`.
 - [ ] **Improve `lisaa/+page.svelte` form UX & visual consistency** ([lisaa/+page.svelte](src/routes/lisaa/+page.svelte)):
   - Match the app's glassmorphism theme (currently uses a contrasting flat `bg-slate-200` card).
-  - When `kertasuoritus` is checked, relabel `Suoritusväli päivinä` to *Määräaika päivinä* (clearer intent for one-time tasks).
+  - When `kertasuoritus` is checked, relabel `Suoritusväli päivinä` to _Määräaika päivinä_ (clearer intent for one-time tasks).
   - Add quick interval presets (`1 pv`, `3 pv`, `7 pv`, `14 pv`, `30 pv`) and clear the `error` banner as the user edits.
 - [ ] **Improve `ostoslista` inline edit & undo** ([ostoslista/+page.svelte](src/routes/ostoslista/+page.svelte)):
   - Autofocus the inline edit name input on activation and show a subtle edit hint on tap targets.
   - Preserve original `created_at` and custom `sortOrder` position on Undo after removing an item (currently `addItem` creates a fresh item at the top).
 - [ ] **Add resend OTP flow on `/kirjaudu`** ([kirjaudu/+page.svelte](src/routes/kirjaudu/+page.svelte)): Add a "Lähetä koodi uudelleen" button with a short cooldown timer (e.g. 30–60s) on the 6-digit code step.
-- [ ] **Update `sesongissa` footer & tie into shopping list** ([sesongissa/+page.svelte](src/routes/sesongissa/+page.svelte)): Update hardcoded `Satokausikalenteri 2025` footer, add a "Nykyinen kuukausi" jump button, and allow one-tap adding of seasonal produce directly to the shared shopping list.
-- [ ] **Pull-to-refresh / manual sync button**: Useful on `/` and `/ostoslista` when users want to force a refresh on flaky mobile connections.
+- [x] **Update `sesongissa` footer & tie into shopping list** ([sesongissa/+page.svelte](src/routes/sesongissa/+page.svelte)): Update hardcoded `Satokausikalenteri 2025` footer, add a "Nykyinen kuukausi" jump button, and allow one-tap adding of seasonal produce directly to the shared shopping list.
+- [x] **Pull-to-refresh / manual sync button**: Useful on `/` and `/ostoslista` when users want to force a refresh on flaky mobile connections.
 
 ### Cleanup, Tooling & Code Quality
 
@@ -184,11 +181,11 @@ src/
 
 ### Recommended Android Wrapper: Capacitor
 
-| Option | Verdict | Reason |
-| --- | --- | --- |
-| **Capacitor (Recommended)** | Best fit | Wraps the existing SvelteKit CSR static build (`adapter-static`) in a native Android shell with first-class plugins for local notifications, FCM push, haptics, status bar, splash screen, and future home-screen widgets. Single codebase, Play Store ready. |
-| **TWA (Bubblewrap)** | Too limited | Lightweight Chrome wrapper, but lacks reliable offline scheduled local notifications, background execution, and native widgets. |
-| **Native Kotlin / Flutter / RN** | Overkill | Full rewrite unnecessary for a small, fast CSR Svelte 5 app. |
+| Option                           | Verdict     | Reason                                                                                                                                                                                                                                                        |
+| -------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Capacitor (Recommended)**      | Best fit    | Wraps the existing SvelteKit CSR static build (`adapter-static`) in a native Android shell with first-class plugins for local notifications, FCM push, haptics, status bar, splash screen, and future home-screen widgets. Single codebase, Play Store ready. |
+| **TWA (Bubblewrap)**             | Too limited | Lightweight Chrome wrapper, but lacks reliable offline scheduled local notifications, background execution, and native widgets.                                                                                                                               |
+| **Native Kotlin / Flutter / RN** | Overkill    | Full rewrite unnecessary for a small, fast CSR Svelte 5 app.                                                                                                                                                                                                  |
 
 > **Auth advantage:** Muistilista already uses 6-digit email OTP instead of magic links, which works seamlessly inside Capacitor WebView without deep-link redirect issues.
 
@@ -222,10 +219,11 @@ src/lib/notifications.ts          # Public API, NotificationPrefs, getDueTasksFo
 ```
 
 Provider contract:
+
 - `getPermissionState(): Promise<'granted' | 'denied' | 'default' | 'unsupported'>`
 - `requestPermission(): Promise<'granted' | 'denied' | 'default' | 'unsupported'>`
 - `syncDueTaskSchedule(tasks: EnrichedTehtava[], prefs: NotificationPrefs): Promise<void>`
-- `registerForPush(): Promise<void>` *(Phase 3)*
+- `registerForPush(): Promise<void>` _(Phase 3)_
 - `onNotificationAction(handler): () => void`
 
 Use runtime detection (`Capacitor.isNativePlatform()`) with dynamic `import()` so the web/Vercel bundle never ships native plugin code.
@@ -233,8 +231,9 @@ Use runtime detection (`Capacitor.isNativePlatform()`) with dynamic `import()` s
 ### Implementation Phases
 
 #### Phase 1 — Foundation & PWA Notifications (Immediate, zero extra infra)
+
 1. Extract shared `getDueTasksForDate()` helper and add `src/lib/notifications.ts` + `NotificationPrefs` persistence (Dexie or `localStorage`).
-2. Add a lightweight notification settings UI (modal/drawer or `/asetukset` route): enable toggle, time picker, threshold selector (*Vain myöhässä* / *1 pv sisällä* / *2 pv sisällä*), one-time task toggle, and a **Lähetä testi-ilmoitus** button.
+2. Add a lightweight notification settings UI (modal/drawer or `/asetukset` route): enable toggle, time picker, threshold selector (_Vain myöhässä_ / _1 pv sisällä_ / _2 pv sisällä_), one-time task toggle, and a **Lähetä testi-ilmoitus** button.
 3. Replace raw `Notification.requestPermission()` in `globalState` with `notifications.requestPermission()`, keeping `navigator.setAppBadge()` synced with due count.
 4. Update `src/service-worker.ts`:
    - Add `notificationclick` handler (focus existing window or open `/`).
@@ -242,6 +241,7 @@ Use runtime detection (`Capacitor.isNativePlatform()`) with dynamic `import()` s
 5. Prepare proper notification icons: keep color `notification-icon.png` for web and add a **monochrome transparent-background PNG** for `badge-icon.png` (and Android small icon / status bar).
 
 #### Phase 2 — Native Android Wrapper (Capacitor) & Offline Scheduled Digests
+
 1. Add a dual build config in `svelte.config.js` (e.g., `BUILD_TARGET=capacitor` uses `@sveltejs/adapter-static` with `fallback: 'index.html'`; default stays `@sveltejs/adapter-vercel`).
 2. Initialize Capacitor Android (`@capacitor/core`, `@capacitor/android`, `@capacitor/local-notifications`, `@capacitor/app`, `@capacitor/haptics`, `@capacitor/status-bar`, `@capacitor/splash-screen`).
 3. Disable Service Worker registration when running inside native Capacitor (`!Capacitor.isNativePlatform()`).
@@ -255,6 +255,7 @@ Use runtime detection (`Capacitor.isNativePlatform()`) with dynamic `import()` s
 7. Verify Capacitor origin (`https://localhost`) in Supabase CORS / Auth settings and test offline cold-start + background delivery on a physical Android device.
 
 #### Phase 3 — Server-Triggered Push (FCM + Web Push) for Multi-Device & Guaranteed Delivery
+
 1. Add Supabase table `push_subscriptions` with RLS (`auth.uid() = user_id`):
    - `id`, `user_id` (FK), `platform` (`'android' | 'web'`), `endpoint_or_token`, `p256dh` (nullable), `auth` (nullable), `timezone` (e.g. `Europe/Helsinki`), `digest_time` (`time`), `notify_threshold_days` (`int`), `enabled` (`bool`), `last_sent_date` (`date`), `updated_at`.
 2. Add a Supabase Edge Function (`send-due-reminders`) triggered by `pg_cron` (every 15 min):
@@ -265,8 +266,9 @@ Use runtime detection (`Capacitor.isNativePlatform()`) with dynamic `import()` s
 4. Optional bonus triggers: instant household push when another member completes a task or adds an urgent one-time task.
 
 #### Phase 4 — Future Native Android Enhancements
+
 - Home-screen widget (Android Glance / AppWidget) showing overdue/due tasks + quick complete and shopping list count.
-- Notification action to snooze (*Muistuta 2 h päästä* / *Lykkää huomiselle*).
+- Notification action to snooze (_Muistuta 2 h päästä_ / _Lykkää huomiselle_).
 - Per-task reminder opt-out or custom alert time.
 
 ---
@@ -274,7 +276,7 @@ Use runtime detection (`Capacitor.isNativePlatform()`) with dynamic `import()` s
 ## Other Product Features
 
 - [ ] **Auth & Households:** Per-household groups, per-household Row Level Security (RLS), optional OAuth (Google/Apple).
-- [ ] **UX:** Dark/light theme toggle, drag-to-reorder tasks, onboarding flow, task categories/tags, task snooze (*Lykkää X päivää*).
+- [ ] **UX:** Dark/light theme toggle, drag-to-reorder tasks, onboarding flow, task categories/tags, task snooze (_Lykkää X päivää_).
 - [ ] **Mobile / Native:** Deep links, splash screen & status bar theming, home-screen widgets (see Notification Plan above for Capacitor setup & push roadmap).
 
 ---

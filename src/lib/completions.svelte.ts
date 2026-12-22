@@ -36,9 +36,11 @@ class CompletionsState {
 	private fetchPromise: Promise<void> | null = null;
 
 	constructor() {
-		this.unsubscribeSync = onSyncComplete(() => {
+		this.unsubscribeSync = onSyncComplete((changedTables) => {
 			if (!this.initialized) return;
-			this.fetchAndSyncFromSupabase();
+			if (changedTables.has('suoritukset')) {
+				this.fetchAndSyncFromSupabase();
+			}
 		});
 		this.unsubscribeSignOut = authState.onSignOut(() => {
 			this.reset();

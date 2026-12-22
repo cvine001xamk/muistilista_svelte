@@ -57,10 +57,12 @@ class GlobalState {
 			this.notificationPermission = Notification.permission;
 		}
 
-		// Re-fetch and sync whenever the sync queue flushes successfully
-		this.unsubscribeSync = onSyncComplete(() => {
+		// Re-fetch and sync whenever task or completion mutations flush successfully
+		this.unsubscribeSync = onSyncComplete((changedTables) => {
 			if (!this.initialized) return;
-			this.fetchAndSyncFromSupabase();
+			if (changedTables.has('tehtavat') || changedTables.has('suoritukset')) {
+				this.fetchAndSyncFromSupabase();
+			}
 		});
 
 		this.unsubscribeSignOut = authState.onSignOut(() => {

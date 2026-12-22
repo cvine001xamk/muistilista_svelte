@@ -3,12 +3,26 @@
 	import { flip } from 'svelte/animate';
 	import Tehtavarivi from './Tehtavarivi.svelte';
 	import TaskSkeleton from './TaskSkeleton.svelte';
+	import SyncButton from './SyncButton.svelte';
 	import DeleteIcon from '$lib/icons/DeleteIcon.svelte';
 	import PlusIcon from '$lib/icons/PlusIcon.svelte';
 	import { globalState } from '$lib/state.svelte';
+	import { connectivity } from '$lib/connectivity.svelte';
 
 	let searchTerm = $state<string>('');
 	let prefersReducedMotion = $state(false);
+	let isManualSyncing = $state(false);
+
+	async function handleManualSync() {
+		if (isManualSyncing) return;
+		isManualSyncing = true;
+		try {
+			await connectivity.retrySync();
+			await globalState.fetchAndSyncFromSupabase();
+		} finally {
+			isManualSyncing = false;
+		}
+	}
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
@@ -34,23 +48,30 @@
 </script>
 
 <div class="flex w-full flex-col items-center justify-center md:max-w-3xl">
-	<!-- Search bar -->
-	<div class="relative mb-4 w-full max-w-md">
-		<input
-			type="text"
-			bind:value={searchTerm}
-			placeholder="Etsi tehtävää..."
-			class="w-full rounded-lg border border-gray-300 px-4 py-2 text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+	<!-- Search bar & manual sync -->
+	<div class="mb-4 flex w-full max-w-md items-center gap-2">
+		<div class="relative flex-grow">
+			<input
+				type="text"
+				bind:value={searchTerm}
+				placeholder="Etsi tehtävää..."
+				class="w-full rounded-lg border border-gray-300 px-4 py-2 text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+			/>
+			{#if searchTerm}
+				<button
+					onclick={() => (searchTerm = '')}
+					class="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-700 hover:text-gray-700"
+					aria-label="Tyhjennä haku"
+				>
+					<DeleteIcon class="size-5" />
+				</button>
+			{/if}
+		</div>
+		<SyncButton
+			syncing={isManualSyncing || globalState.syncing}
+			onSync={handleManualSync}
+			label="Päivitä tehtävät"
 		/>
-		{#if searchTerm}
-			<button
-				onclick={() => (searchTerm = '')}
-				class="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-700 hover:text-gray-700"
-				aria-label="Tyhjennä haku"
-			>
-				<DeleteIcon class="size-5" />
-			</button>
-		{/if}
 	</div>
 
 	<!-- Loading Skeleton state -->

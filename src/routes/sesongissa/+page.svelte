@@ -1,5 +1,11 @@
 <script lang="ts">
 	import seasonalDataFromJson from '$lib/data/seasonalProduceData.json';
+	import { ostoslistaState } from '$lib/ostoslista.svelte';
+	import { toastState } from '$lib/toast.svelte';
+
+	$effect(() => {
+		ostoslistaState.init();
+	});
 
 	// --- Type Definition (English Keys) ---
 	type SeasonalData = {
@@ -19,8 +25,10 @@
 
 	// --- State for Displayed Month ---
 	const today = new Date();
+	const currentYear = today.getFullYear();
 	const currentRealMonthIndex = today.getMonth(); // 0-11 (January is 0)
 	let displayedMonthIndex = $state(currentRealMonthIndex); // State variable for the currently viewed month index
+	let isCurrentMonth = $derived(displayedMonthIndex === currentRealMonthIndex);
 
 	// --- Reactive Calculations ---
 	// Calculate the displayed month number (1-12) based on the index (0-11).
@@ -95,6 +103,34 @@
 	/** Navigates to the next month, wrapping around from December to January. */
 	function goToNextMonth() {
 		displayedMonthIndex = (displayedMonthIndex + 1) % 12; // Modulo arithmetic for wrap-around
+	}
+
+	/** Jumps back to the current real calendar month. */
+	function goToCurrentMonth() {
+		displayedMonthIndex = currentRealMonthIndex;
+	}
+
+	function findShoppingItem(itemName: string): Ostos | undefined {
+		const normalized = itemName.trim().toLowerCase();
+		return ostoslistaState.items.find((i) => i.nimi.trim().toLowerCase() === normalized);
+	}
+
+	async function addProduceToShoppingList(rawItem: string) {
+		const label = toTitleCase(rawItem);
+		const existing = findShoppingItem(label);
+
+		if (existing) {
+			if (existing.completed) {
+				await ostoslistaState.toggleCompleted(existing);
+				toastState.show(`"${existing.nimi}" palautettu ostoslistalle`);
+			} else {
+				toastState.show(`"${existing.nimi}" on jo ostoslistalla`);
+			}
+			return;
+		}
+
+		await ostoslistaState.addItem(label);
+		toastState.show(`"${label}" lisätty ostoslistalle`);
 	}
 
 	// --- Styling Map ---
@@ -185,6 +221,15 @@
 						{displayedFinnishMonthName}
 					</h2>
 					<p class="mt-2 text-lg text-slate-300 md:mt-3 md:text-xl">Kauden parhaat antimet</p>
+					{#if !isCurrentMonth}
+						<button
+							type="button"
+							onclick={goToCurrentMonth}
+							class="mt-3 rounded-full border border-cyan-300/30 bg-cyan-500/20 px-3.5 py-1 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/30 active:scale-95"
+						>
+							Nykyinen kuukausi
+						</button>
+					{/if}
 				</div>
 
 				<!-- Next Month Button -->
@@ -226,24 +271,45 @@
 						<!-- List of Items -->
 						<ul class="space-y-1.5">
 							{#each items as item}
+								{@const label = toTitleCase(item)}
+								{@const existingInList = findShoppingItem(label)}
+								{@const isActiveInList = !!existingInList && !existingInList.completed}
 								<li
-									class={`flex items-center text-base ${style.textColor} transition hover:text-white`}
+									class={`flex items-center justify-between gap-2 text-base ${style.textColor} transition hover:text-white`}
 								>
-									<!-- List Item Icon -->
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										class={`mr-2 h-5 w-5 flex-shrink-0 ${style.iconColor}`}
-										viewBox="0 0 20 20"
-										fill="currentColor"
+									<div class="flex min-w-0 items-center">
+										<!-- List Item Icon -->
+										<svg
+											xmlns="http://www.w3.org/2000/svg"
+											class={`mr-2 h-5 w-5 flex-shrink-0 ${style.iconColor}`}
+											viewBox="0 0 20 20"
+											fill="currentColor"
+											aria-hidden="true"
+										>
+											<path
+												fill-rule="evenodd"
+												d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+												clip-rule="evenodd"
+											/>
+										</svg>
+										<!-- List Item Text (Title Case) -->
+										<span class="break-words">{label}</span>
+									</div>
+									<button
+										type="button"
+										onclick={() => addProduceToShoppingList(item)}
+										aria-label={isActiveInList
+											? `${label} on jo ostoslistalla`
+											: `Lisää ${label} ostoslistalle`}
+										title={isActiveInList ? 'Ostoslistalla' : 'Lisää ostoslistalle'}
+										class={`flex size-7 flex-shrink-0 items-center justify-center rounded-lg border text-sm font-bold transition active:scale-95 ${
+											isActiveInList
+												? 'border-white/30 bg-white/25 text-white'
+												: 'border-white/15 bg-white/10 text-white/85 hover:border-white/35 hover:bg-white/25 hover:text-white'
+										}`}
 									>
-										<path
-											fill-rule="evenodd"
-											d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-											clip-rule="evenodd"
-										/>
-									</svg>
-									<!-- List Item Text (Title Case) -->
-									<span class="break-words">{toTitleCase(item)}</span>
+										{isActiveInList ? '✓' : '+'}
+									</button>
 								</li>
 							{/each}
 						</ul>
@@ -253,6 +319,8 @@
 		</div>
 
 		<!-- Footer Section -->
-		<footer class="mt-12 text-center text-sm text-slate-400">Satokausikalenteri 2025</footer>
+		<footer class="mt-12 text-center text-sm text-slate-400">
+			Satokausikalenteri {currentYear}
+		</footer>
 	</main>
 </div>

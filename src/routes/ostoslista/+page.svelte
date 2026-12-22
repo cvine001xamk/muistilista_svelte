@@ -4,12 +4,27 @@
 	import DeleteIcon from '$lib/icons/DeleteIcon.svelte';
 	import PlusIcon from '$lib/icons/PlusIcon.svelte';
 	import ShoppingIcon from '$lib/icons/ShoppingIcon.svelte';
+	import SyncButton from '../../components/SyncButton.svelte';
 	import { ostoslistaState } from '$lib/ostoslista.svelte';
+	import { connectivity } from '$lib/connectivity.svelte';
 	import { toastState } from '$lib/toast.svelte';
 
 	$effect(() => {
 		ostoslistaState.init();
 	});
+
+	let isManualSyncing = $state(false);
+
+	async function handleManualSync() {
+		if (isManualSyncing) return;
+		isManualSyncing = true;
+		try {
+			await connectivity.retrySync();
+			await ostoslistaState.fetchAndSyncFromSupabase();
+		} finally {
+			isManualSyncing = false;
+		}
+	}
 
 	let newItemName = $state('');
 	let newItemAmount = $state('');
@@ -347,15 +362,22 @@
 <div class="mx-auto flex w-full max-w-md flex-col gap-5 md:max-w-xl">
 	<!-- Header -->
 	<header class="flex flex-col gap-1">
-		<div class="flex items-center justify-between">
+		<div class="flex items-center justify-between gap-2">
 			<h1 class="text-3xl font-extrabold tracking-tight text-white drop-shadow-sm">Ostoslista</h1>
-			{#if allItems.length > 0}
-				<span
-					class="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white/90 backdrop-blur-md"
-				>
-					{uncompletedItems.length} ostettavaa
-				</span>
-			{/if}
+			<div class="flex items-center gap-2">
+				{#if allItems.length > 0}
+					<span
+						class="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white/90 backdrop-blur-md"
+					>
+						{uncompletedItems.length} ostettavaa
+					</span>
+				{/if}
+				<SyncButton
+					syncing={isManualSyncing || ostoslistaState.isLoading}
+					onSync={handleManualSync}
+					label="Päivitä ostoslista"
+				/>
+			</div>
 		</div>
 		<p class="text-sm text-white/70">Yhteinen ostoslista reaaliaikaisella synkronoinnilla.</p>
 	</header>

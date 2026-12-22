@@ -40,7 +40,7 @@ function recordReconciledTempId(table: SyncTable, tempId: number | string, serve
 	reconciledTempIds.set(`${table}:${tempId}`, serverId);
 }
 
-type SyncListener = () => void | Promise<void>;
+type SyncListener = (changedTables: ReadonlySet<SyncTable>) => void | Promise<void>;
 const syncListeners = new Set<SyncListener>();
 
 export function onSyncComplete(listener: SyncListener): () => void {
@@ -48,10 +48,11 @@ export function onSyncComplete(listener: SyncListener): () => void {
 	return () => syncListeners.delete(listener);
 }
 
-function notifySyncListeners() {
+function notifySyncListeners(changedTables: ReadonlySet<SyncTable>) {
+	if (changedTables.size === 0) return;
 	for (const listener of syncListeners) {
 		try {
-			listener();
+			listener(changedTables);
 		} catch (err) {
 			console.error('[SyncQueue] Error in sync listener:', err);
 		}
@@ -206,7 +207,7 @@ export async function flushSyncQueue(force = false): Promise<void> {
 
 			console.log(`[SyncQueue] Flushing ${entries.length} queued mutation(s)…`);
 
-			let hasProcessedAny = false;
+			const changedTables = new Set<SyncTable>();
 			let deferredAny = false;
 			let reconciledAny = false;
 			const blockedRecords = new Set<string>();
@@ -261,7 +262,7 @@ export async function flushSyncQueue(force = false): Promise<void> {
 							reconciledAny = true;
 						}
 					}
-					hasProcessedAny = true;
+					changedTables.add(entry.table);
 				} else if (result === 'defer') {
 					deferredAny = true;
 					if (recordKey) blockedRecords.add(recordKey);
@@ -275,7 +276,7 @@ export async function flushSyncQueue(force = false): Promise<void> {
 						if (entry.operation === 'INSERT' && entry.tempId != null) {
 							pendingInsertKeys.delete(`${entry.table}:${entry.tempId}`);
 						}
-						hasProcessedAny = true;
+						changedTables.add(entry.table);
 					} else {
 						await db.syncQueue.update(entry.id!, { attempts: entry.attempts + 1 });
 					}
@@ -286,8 +287,8 @@ export async function flushSyncQueue(force = false): Promise<void> {
 				pendingFlush = true;
 			}
 
-			if (hasProcessedAny) {
-				notifySyncListeners();
+			if (changedTables.size > 0) {
+				notifySyncListeners(changedTables);
 			}
 
 			currentForce = pendingForce;
@@ -447,6 +448,32 @@ async function replayEntry(
 // ----------------------------------------------------------------
 export async function getPendingCount(): Promise<number> {
 	return db.syncQueue.count();
+}
+
+/**
+ * Returns milliseconds until the earliest queued mutation is eligible to retry,
+ * or null if the queue is empty.
+ */
+export async function getNextRetryDelayMs(): Promise<number | null> {
+	const entries = await db.syncQueue.orderBy('id').toArray();
+	if (entries.length === 0) return null;
+
+	const now = Date.now();
+	let minRemaining = Infinity;
+
+	for (const entry of entries) {
+		if (entry.attempts === 0) {
+			return 0;
+		}
+		const last = entry.id != null ? (lastAttemptMap.get(entry.id) ?? 0) : 0;
+		const backoffMs = Math.min(60_000, 10_000 * Math.pow(2, entry.attempts - 1));
+		const remaining = Math.max(0, backoffMs - (now - last));
+		if (remaining < minRemaining) {
+			minRemaining = remaining;
+		}
+	}
+
+	return Number.isFinite(minRemaining) ? minRemaining : null;
 }
 
 // ----------------------------------------------------------------
