@@ -81,11 +81,11 @@ src/
 - [ ] **Fix `undoSuorita()` and `undoDelete()` edge cases** ([state.svelte.ts](src/lib/state.svelte.ts)):
   - Re-inserting a deleted task passes `id: tehtava.id` directly without `tempId` and without cancelling a still-queued `DELETE`. If `tehtava.id` is a `temp_*` string, Postgres rejects it with `22P02`.
   - `db.suoritukset.delete(Number(reconciledId))` assumes numeric server IDs (`NaN` if IDs are UUIDs/strings). Delete by `reconciledId` directly or parse based on existing record type.
-- [ ] **Fix Realtime recovery & missing `suoritukset` handlers** ([realtime.ts](src/lib/realtime.ts), [state.svelte.ts](src/lib/state.svelte.ts), [completions.svelte.ts](src/lib/completions.svelte.ts)):
+- [x] **Fix Realtime recovery & missing `suoritukset` handlers** ([realtime.ts](src/lib/realtime.ts), [state.svelte.ts](src/lib/state.svelte.ts), [completions.svelte.ts](src/lib/completions.svelte.ts)):
   - `realtime.ts` marks `channelBroken = true` on `CHANNEL_ERROR`/`TIMED_OUT`/`CLOSED` but never schedules a backoff reconnect; recovery only happens on manual focus/navigation.
   - `completionsState` never calls `ensureRealtime()` or registers with `connectivity.onResumeOrOnline()`.
   - `globalState` ignores `suoritukset` `UPDATE` events (editing a completion date on another device leaves `/` stale), compares `tehtava_id === t.id` without type normalization, and lets a backdated `INSERT` overwrite a newer `edellinenSuoritus`.
-- [ ] **Fix `completionsState` IDB consistency & ordering** ([completions.svelte.ts](src/lib/completions.svelte.ts)):
+- [x] **Fix `completionsState` IDB consistency & ordering** ([completions.svelte.ts](src/lib/completions.svelte.ts)):
   - `fetchAndSyncFromSupabase()` never prunes server-deleted rows from IndexedDB, so deleted completions linger forever and reappear offline.
   - `loadFromIDB()` uses `orderBy('id').reverse()` instead of `orderBy('suoritettu').reverse()`, which breaks with mixed numeric server IDs and `temp_*` string IDs and hides backdated edits.
   - Realtime `INSERT` prepends without capping at 100 or reconciling an existing optimistic `temp_*` row, briefly showing duplicates.

@@ -483,27 +483,36 @@ class GlobalState {
 
 		this.unsubscribeSuoritukset = subscribeTable('suoritukset', async (payload) => {
 			if (payload.eventType === 'INSERT') {
-				const uusiSuoritus = payload.new as { tehtava_id: number; suoritettu: string };
-				const index = this.tehtavat.findIndex((t) => t.id === uusiSuoritus.tehtava_id);
+				const uusiSuoritus = payload.new as { tehtava_id: number | string; suoritettu: string };
+				const targetTaskId = String(uusiSuoritus.tehtava_id);
+				const index = this.tehtavat.findIndex((t) => String(t.id) === targetTaskId);
 
 				if (index !== -1) {
 					const tehtava = this.tehtavat[index];
 					if (tehtava.kertasuoritus) {
-						this.tehtavat = this.tehtavat.filter((t) => t.id !== tehtava.id);
+						this.tehtavat = this.tehtavat.filter((t) => String(t.id) !== targetTaskId);
 						await db.tehtavat.delete(tehtava.id);
+						this.updateStateAndSort();
 					} else {
-						const updatedTehtavat = [...this.tehtavat];
-						updatedTehtavat[index] = {
-							...updatedTehtavat[index],
-							remainingTime: laskeJaljellaOlevaAika(tehtava, uusiSuoritus.suoritettu),
-							edellinenSuoritus: uusiSuoritus.suoritettu
-						};
-						this.tehtavat = updatedTehtavat;
-						await db.tehtavat.update(tehtava.id, { edellinen_suoritus: uusiSuoritus.suoritettu });
+						const existingTime = tehtava.edellinenSuoritus
+							? new Date(tehtava.edellinenSuoritus).getTime()
+							: -Infinity;
+						const incomingTime = new Date(uusiSuoritus.suoritettu).getTime();
+
+						if (!Number.isNaN(incomingTime) && incomingTime >= existingTime) {
+							const updatedTehtavat = [...this.tehtavat];
+							updatedTehtavat[index] = {
+								...updatedTehtavat[index],
+								remainingTime: laskeJaljellaOlevaAika(tehtava, uusiSuoritus.suoritettu),
+								edellinenSuoritus: uusiSuoritus.suoritettu
+							};
+							this.tehtavat = updatedTehtavat;
+							await db.tehtavat.update(tehtava.id, { edellinen_suoritus: uusiSuoritus.suoritettu });
+							this.updateStateAndSort();
+						}
 					}
-					this.updateStateAndSort();
 				}
-			} else if (payload.eventType === 'DELETE') {
+			} else if (payload.eventType === 'UPDATE' || payload.eventType === 'DELETE') {
 				await this.fetchAndSyncFromSupabase();
 			}
 		});

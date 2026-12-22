@@ -11,13 +11,16 @@ import {
 	enqueueMutation,
 	getPendingMutationIds,
 	getReconciledTempId,
+	isTempId,
 	onSyncComplete,
 	removePendingInsert,
 	updatePendingInsert
 } from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
 import { authState } from '$lib/auth.svelte';
-import { subscribeTable } from '$lib/realtime';
+import { ensureRealtime, onRealtimeReconnect, subscribeTable } from '$lib/realtime';
+
+const MAX_CACHED_COMPLETIONS = 100;
 
 class CompletionsState {
 	suoritukset = $state<Suoritus[]>([]);
@@ -25,8 +28,11 @@ class CompletionsState {
 	isLoading = $state(false);
 	error = $state<string | null>(null);
 	private unsubscribeSuoritukset: (() => void) | null = null;
+	private unsubscribeReconnect: (() => void) | null = null;
+	private unsubscribeResume: (() => void) | null = null;
 	private unsubscribeSync: (() => void) | null = null;
 	private unsubscribeSignOut: (() => void) | null = null;
+	private fetchPromise: Promise<void> | null = null;
 
 	constructor() {
 		this.unsubscribeSync = onSyncComplete(() => {
@@ -38,16 +44,43 @@ class CompletionsState {
 		});
 	}
 
+	private sortCompletions(items: Suoritus[]): Suoritus[] {
+		return items
+			.toSorted((a, b) => {
+				const timeA = new Date(a.suoritettu).getTime();
+				const timeB = new Date(b.suoritettu).getTime();
+				const validA = Number.isNaN(timeA) ? 0 : timeA;
+				const validB = Number.isNaN(timeB) ? 0 : timeB;
+				if (validA !== validB) return validB - validA;
+				return String(b.id).localeCompare(String(a.id));
+			})
+			.slice(0, MAX_CACHED_COMPLETIONS);
+	}
+
+	private resyncAndEnsureSubscription() {
+		if (!connectivity.isOnline) return;
+		ensureRealtime();
+		void this.fetchAndSyncFromSupabase();
+	}
+
 	async init() {
-		if (this.initialized) return;
+		if (this.initialized) {
+			if (connectivity.isOnline) {
+				this.resyncAndEnsureSubscription();
+			}
+			return;
+		}
 		this.initialized = true;
 		this.isLoading = true;
 
 		// 1. Load cached completions from IndexedDB immediately (instant, <5ms)
 		await this.loadFromIDB();
 
-		// 2. Setup real-time updates
+		// 2. Setup real-time updates and wake-up/reconnect listeners
 		this.setupSubscription();
+		this.unsubscribeResume = connectivity.onResumeOrOnline(() => {
+			this.resyncAndEnsureSubscription();
+		});
 
 		// 3. Fetch fresh data from Supabase in background without blocking
 		if (connectivity.isOnline) {
@@ -59,62 +92,85 @@ class CompletionsState {
 
 	async loadFromIDB() {
 		try {
-			const cached = await db.suoritukset.orderBy('id').reverse().limit(100).toArray();
-			if (cached.length > 0) {
-				this.suoritukset = cached;
-			}
+			const cached = await db.suoritukset
+				.orderBy('suoritettu')
+				.reverse()
+				.limit(MAX_CACHED_COMPLETIONS)
+				.toArray();
+			this.suoritukset = cached.length > 0 ? this.sortCompletions(cached) : [];
 		} catch (err) {
 			console.error('[CompletionsState] Error loading from IDB:', err);
 		}
 	}
 
 	async fetchAndSyncFromSupabase() {
-		this.isLoading = true;
-		try {
-			const { data, error } = await supabase
-				.from('suoritukset')
-				.select('*')
-				.order('id', { ascending: false })
-				.limit(100);
+		if (this.fetchPromise) return this.fetchPromise;
 
-			if (error) {
-				console.error('[CompletionsState] Error fetching from Supabase:', error);
-				return;
-			}
+		this.fetchPromise = (async () => {
+			this.isLoading = true;
+			try {
+				const { data, error } = await supabase
+					.from('suoritukset')
+					.select('*')
+					.order('suoritettu', { ascending: false })
+					.limit(MAX_CACHED_COMPLETIONS);
 
-			if (!data) return;
-
-			const pendingIds = await getPendingMutationIds('suoritukset');
-			const mergedMap = new Map<number | string, Suoritus>();
-
-			for (const existing of this.suoritukset) {
-				if (pendingIds.has(existing.id)) {
-					mergedMap.set(existing.id, existing);
+				if (error) {
+					console.error('[CompletionsState] Error fetching from Supabase:', error);
+					return;
 				}
-			}
 
-			await db.transaction('rw', db.suoritukset, async () => {
-				for (const item of data) {
-					if (!pendingIds.has(item.id)) {
+				if (!data) return;
+
+				const pendingIds = await getPendingMutationIds('suoritukset');
+				const serverIds = new Set<string>();
+				const mergedMap = new Map<string, Suoritus>();
+
+				await db.transaction('rw', db.suoritukset, async () => {
+					const currentLocal = await db.suoritukset.toArray();
+					const localById = new Map<string, Suoritus>(
+						currentLocal.map((item) => [String(item.id), item])
+					);
+
+					for (const item of data) {
+						const strId = String(item.id);
+						serverIds.add(strId);
+						if (pendingIds.has(item.id) || pendingIds.has(strId)) {
+							const localVersion = localById.get(strId);
+							if (localVersion) mergedMap.set(strId, localVersion);
+							continue;
+						}
 						await db.suoritukset.put(item);
-						mergedMap.set(item.id, item);
+						mergedMap.set(strId, item);
 					}
-				}
-			});
 
-			// Update $state directly instead of re-reading IndexedDB via loadFromIDB()
-			this.suoritukset = Array.from(mergedMap.values())
-				.toSorted((a, b) => {
-					const timeDiff = new Date(b.suoritettu).getTime() - new Date(a.suoritettu).getTime();
-					if (timeDiff !== 0) return timeDiff;
-					return String(b.id).localeCompare(String(a.id));
-				})
-				.slice(0, 100);
-		} catch (err) {
-			console.error('[CompletionsState] Unexpected fetch error:', err);
-		} finally {
-			this.isLoading = false;
-		}
+					// Preserve pending local mutations; prune deleted/stale server rows from IDB
+					for (const localItem of currentLocal) {
+						const localStrId = String(localItem.id);
+						if (serverIds.has(localStrId)) continue;
+						if (
+							isTempId(localStrId) ||
+							pendingIds.has(localItem.id) ||
+							pendingIds.has(localStrId)
+						) {
+							mergedMap.set(localStrId, localItem);
+						} else {
+							await db.suoritukset.delete(localItem.id);
+						}
+					}
+				});
+
+				// Update $state directly instead of re-reading IndexedDB via loadFromIDB()
+				this.suoritukset = this.sortCompletions(Array.from(mergedMap.values()));
+			} catch (err) {
+				console.error('[CompletionsState] Unexpected fetch error:', err);
+			} finally {
+				this.isLoading = false;
+				this.fetchPromise = null;
+			}
+		})();
+
+		return this.fetchPromise;
 	}
 
 	async updateSuoritus(suoritus: Suoritus, newDateISO: string): Promise<{ error: unknown }> {
@@ -123,8 +179,10 @@ class CompletionsState {
 			suoritettu: newDateISO
 		};
 
-		// 1. Optimistic update
-		this.suoritukset = this.suoritukset.map((s) => (s.id === suoritus.id ? updatedItem : s));
+		// 1. Optimistic update (maintain sorted order)
+		this.suoritukset = this.sortCompletions(
+			this.suoritukset.map((s) => (s.id === suoritus.id ? updatedItem : s))
+		);
 
 		// 2. Persist to IDB
 		await db.suoritukset.put(updatedItem);
@@ -164,29 +222,55 @@ class CompletionsState {
 			switch (payload.eventType) {
 				case 'INSERT': {
 					const newItem = payload.new as Suoritus;
-					if (!this.suoritukset.some((s) => s.id === newItem.id)) {
-						this.suoritukset = [newItem, ...this.suoritukset];
-						await db.suoritukset.put(newItem);
+					const newId = String(newItem.id);
+					if (this.suoritukset.some((s) => String(s.id) === newId)) return;
+
+					// Reconcile matching optimistic temp_* row instead of showing a duplicate
+					const optimisticMatch = this.suoritukset.find(
+						(s) =>
+							isTempId(s.id) &&
+							String(s.tehtava_id) === String(newItem.tehtava_id) &&
+							s.suoritettu === newItem.suoritettu &&
+							s.suorittaja === newItem.suorittaja
+					);
+
+					if (optimisticMatch) {
+						this.suoritukset = this.sortCompletions(
+							this.suoritukset.map((s) => (s.id === optimisticMatch.id ? newItem : s))
+						);
+						await db.suoritukset.delete(optimisticMatch.id);
+					} else {
+						this.suoritukset = this.sortCompletions([newItem, ...this.suoritukset]);
 					}
+					await db.suoritukset.put(newItem);
 					break;
 				}
 				case 'UPDATE': {
 					const updatedItem = payload.new as Suoritus;
-					if (pendingIds.has(updatedItem.id)) return;
-					this.suoritukset = this.suoritukset.map((s) =>
-						s.id === updatedItem.id ? updatedItem : s
+					const updatedId = String(updatedItem.id);
+					if (pendingIds.has(updatedItem.id) || pendingIds.has(updatedId)) return;
+					const exists = this.suoritukset.some((s) => String(s.id) === updatedId);
+					this.suoritukset = this.sortCompletions(
+						exists
+							? this.suoritukset.map((s) => (String(s.id) === updatedId ? updatedItem : s))
+							: [updatedItem, ...this.suoritukset]
 					);
 					await db.suoritukset.put(updatedItem);
 					break;
 				}
 				case 'DELETE': {
 					const oldId = payload.old.id;
-					if (pendingIds.has(oldId)) return;
-					this.suoritukset = this.suoritukset.filter((s) => s.id !== oldId);
+					const oldStrId = String(oldId);
+					if (pendingIds.has(oldId) || pendingIds.has(oldStrId)) return;
+					this.suoritukset = this.suoritukset.filter((s) => String(s.id) !== oldStrId);
 					await db.suoritukset.delete(oldId);
 					break;
 				}
 			}
+		});
+
+		this.unsubscribeReconnect = onRealtimeReconnect(() => {
+			void this.fetchAndSyncFromSupabase();
 		});
 	}
 
@@ -195,9 +279,18 @@ class CompletionsState {
 			this.unsubscribeSuoritukset();
 			this.unsubscribeSuoritukset = null;
 		}
+		if (this.unsubscribeReconnect) {
+			this.unsubscribeReconnect();
+			this.unsubscribeReconnect = null;
+		}
+		if (this.unsubscribeResume) {
+			this.unsubscribeResume();
+			this.unsubscribeResume = null;
+		}
 		this.suoritukset = [];
 		this.isLoading = false;
 		this.error = null;
+		this.fetchPromise = null;
 		this.initialized = false;
 	}
 

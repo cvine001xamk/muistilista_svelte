@@ -23,6 +23,38 @@ const reconnectHandlers = new Set<() => void>();
 let channel: RealtimeChannel | null = null;
 let channelBroken = false;
 let hasSubscribedOnce = false;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempts = 0;
+
+const MAX_RECONNECT_DELAY_MS = 30_000;
+const BASE_RECONNECT_DELAY_MS = 2_000;
+
+function clearReconnectTimer(): void {
+	if (reconnectTimer) {
+		clearTimeout(reconnectTimer);
+		reconnectTimer = null;
+	}
+}
+
+function scheduleReconnect(): void {
+	if (reconnectTimer) return;
+	if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+	if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+	const delayMs = Math.min(
+		MAX_RECONNECT_DELAY_MS,
+		BASE_RECONNECT_DELAY_MS * Math.pow(2, reconnectAttempts)
+	);
+	reconnectAttempts += 1;
+
+	console.log(`[Realtime] Scheduling reconnect attempt ${reconnectAttempts} in ${delayMs}ms`);
+	reconnectTimer = setTimeout(() => {
+		reconnectTimer = null;
+		if (channelBroken && (typeof navigator === 'undefined' || navigator.onLine)) {
+			ensureRealtime();
+		}
+	}, delayMs);
+}
 
 function dispatch(table: RealtimeTable, payload: TableChangePayload) {
 	for (const handler of tableHandlers[table]) {
@@ -37,6 +69,7 @@ function dispatch(table: RealtimeTable, payload: TableChangePayload) {
 export function ensureRealtime(): void {
 	if (channel && !channelBroken) return;
 
+	clearReconnectTimer();
 	if (channel) {
 		supabase.removeChannel(channel);
 		channel = null;
@@ -59,6 +92,8 @@ export function ensureRealtime(): void {
 				console.error('[Realtime] Subscription error:', err);
 			}
 			if (status === 'SUBSCRIBED') {
+				reconnectAttempts = 0;
+				clearReconnectTimer();
 				if (hasSubscribedOnce) {
 					for (const handler of reconnectHandlers) {
 						try {
@@ -73,6 +108,7 @@ export function ensureRealtime(): void {
 			} else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
 				console.warn('[Realtime] Channel state:', status);
 				channelBroken = true;
+				scheduleReconnect();
 			}
 		});
 }
@@ -86,6 +122,8 @@ export function subscribeTable(table: RealtimeTable, handler: TableChangeHandler
 }
 
 export function teardownRealtime(): void {
+	clearReconnectTimer();
+	reconnectAttempts = 0;
 	if (channel) {
 		supabase.removeChannel(channel);
 		channel = null;
