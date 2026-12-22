@@ -85,6 +85,15 @@ export function subscribeTable(table: RealtimeTable, handler: TableChangeHandler
 	};
 }
 
+export function teardownRealtime(): void {
+	if (channel) {
+		supabase.removeChannel(channel);
+		channel = null;
+	}
+	channelBroken = false;
+	hasSubscribedOnce = false;
+}
+
 export function onRealtimeReconnect(handler: () => void): () => void {
 	reconnectHandlers.add(handler);
 	return () => {

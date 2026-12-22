@@ -11,6 +11,10 @@
  */
 
 import { supabase } from '$lib/supabase';
+import { db } from '$lib/db';
+import { teardownRealtime } from '$lib/realtime';
+import { clearSyncQueueMemory } from '$lib/syncQueue';
+import { connectivity } from '$lib/connectivity.svelte';
 import type { Session, User } from '@supabase/supabase-js';
 
 class AuthState {
@@ -18,19 +22,75 @@ class AuthState {
 	user = $derived<User | null>(this.session?.user ?? null);
 	displayName = $derived<string>((this.user?.user_metadata?.name as string | undefined) ?? '');
 	isLoading = $state(true);
+	private initialized = false;
+	private authSubscription: { unsubscribe: () => void } | null = null;
+	private signOutListeners = new Set<() => void>();
+	private clearingLocalData = false;
+
+	/**
+	 * Register a listener to be invoked when the user signs out so stores can
+	 * reset their in-memory state and tear down subscriptions.
+	 */
+	onSignOut(listener: () => void): () => void {
+		this.signOutListeners.add(listener);
+		return () => this.signOutListeners.delete(listener);
+	}
+
+	private async clearLocalSessionData() {
+		if (this.clearingLocalData) return;
+		this.clearingLocalData = true;
+		try {
+			teardownRealtime();
+			for (const listener of this.signOutListeners) {
+				try {
+					listener();
+				} catch (err) {
+					console.error('[AuthState] Error in signOut listener:', err);
+				}
+			}
+			clearSyncQueueMemory();
+			await db.transaction('rw', db.tehtavat, db.suoritukset, db.ostokset, db.syncQueue, async () => {
+				await Promise.all([
+					db.tehtavat.clear(),
+					db.suoritukset.clear(),
+					db.ostokset.clear(),
+					db.syncQueue.clear()
+				]);
+			});
+			connectivity.pendingSync = 0;
+		} catch (err) {
+			console.error('[AuthState] Failed to clear local caches on sign out:', err);
+		} finally {
+			this.clearingLocalData = false;
+		}
+	}
 
 	/**
 	 * Call once in +layout.svelte $effect. Loads the current session and
 	 * subscribes to auth state changes so the UI stays in sync.
 	 */
 	async init() {
+		if (this.initialized) return;
+		this.initialized = true;
+
 		const { data } = await supabase.auth.getSession();
 		this.session = data.session;
 		this.isLoading = false;
 
-		supabase.auth.onAuthStateChange((_event, session) => {
+		this.authSubscription?.unsubscribe();
+		const { data: listenerData } = supabase.auth.onAuthStateChange((event, session) => {
 			this.session = session;
+			if (event === 'SIGNED_OUT') {
+				void this.clearLocalSessionData();
+			}
 		});
+		this.authSubscription = listenerData.subscription;
+	}
+
+	cleanup() {
+		this.authSubscription?.unsubscribe();
+		this.authSubscription = null;
+		this.initialized = false;
 	}
 
 	/**
@@ -64,7 +124,12 @@ class AuthState {
 	}
 
 	async signOut() {
-		await supabase.auth.signOut();
+		try {
+			await supabase.auth.signOut();
+		} finally {
+			this.session = null;
+			await this.clearLocalSessionData();
+		}
 	}
 }
 

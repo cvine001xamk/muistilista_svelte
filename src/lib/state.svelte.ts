@@ -40,6 +40,7 @@ class GlobalState {
 	private unsubscribeReconnect: (() => void) | null = null;
 	private unsubscribeSync: (() => void) | null = null;
 	private unsubscribeResume: (() => void) | null = null;
+	private unsubscribeSignOut: (() => void) | null = null;
 	private fetchPromise: Promise<void> | null = null;
 
 	constructor() {
@@ -49,7 +50,12 @@ class GlobalState {
 
 		// Re-fetch and sync whenever the sync queue flushes successfully
 		this.unsubscribeSync = onSyncComplete(() => {
+			if (!this.initialized) return;
 			this.fetchAndSyncFromSupabase();
+		});
+
+		this.unsubscribeSignOut = authState.onSignOut(() => {
+			this.reset();
 		});
 	}
 
@@ -231,8 +237,12 @@ class GlobalState {
 
 		const suorittaja = authState.displayName.trim() || 'Tuntematon';
 
+		const resolvedTaskId = isTempId(tehtava.id)
+			? (getReconciledTempId('tehtavat', tehtava.id) ?? tehtava.id)
+			: tehtava.id;
+
 		const suoritusData = {
-			tehtava_id: tehtava.id,
+			tehtava_id: resolvedTaskId,
 			suoritettu: now,
 			suorittaja,
 			tehtava_nimi: tehtava.nimi
@@ -503,7 +513,7 @@ class GlobalState {
 		});
 	}
 
-	cleanup() {
+	reset() {
 		if (this.unsubscribeTehtavat) {
 			this.unsubscribeTehtavat();
 			this.unsubscribeTehtavat = null;
@@ -516,13 +526,27 @@ class GlobalState {
 			this.unsubscribeReconnect();
 			this.unsubscribeReconnect = null;
 		}
+		if (this.unsubscribeResume) {
+			this.unsubscribeResume();
+			this.unsubscribeResume = null;
+		}
+		this.tehtavat = [];
+		this.tasksWithLessThanOneDay = 0;
+		this.syncing = false;
+		this.fetchPromise = null;
+		this.initialized = false;
+		this.updateBadge(0);
+	}
+
+	cleanup() {
+		this.reset();
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();
 			this.unsubscribeSync = null;
 		}
-		if (this.unsubscribeResume) {
-			this.unsubscribeResume();
-			this.unsubscribeResume = null;
+		if (this.unsubscribeSignOut) {
+			this.unsubscribeSignOut();
+			this.unsubscribeSignOut = null;
 		}
 	}
 }

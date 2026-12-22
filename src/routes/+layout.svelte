@@ -14,8 +14,13 @@
 	let { children } = $props();
 
 	$effect(() => {
-		globalState.init();
 		authState.init();
+	});
+
+	$effect(() => {
+		if (!authState.isLoading && authState.session) {
+			globalState.init();
+		}
 	});
 
 	// Client-side auth guard: redirect to /kirjaudu if not signed in

@@ -18,6 +18,7 @@ import {
 	updatePendingInsert
 } from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
+import { authState } from '$lib/auth.svelte';
 import { ensureRealtime, onRealtimeReconnect, subscribeTable } from '$lib/realtime';
 
 class OstoslistaState {
@@ -29,11 +30,16 @@ class OstoslistaState {
 	private unsubscribeReconnect: (() => void) | null = null;
 	private unsubscribeSync: (() => void) | null = null;
 	private unsubscribeResume: (() => void) | null = null;
+	private unsubscribeSignOut: (() => void) | null = null;
 	private fetchPromise: Promise<void> | null = null;
 
 	constructor() {
 		this.unsubscribeSync = onSyncComplete(() => {
+			if (!this.initialized) return;
 			this.fetchAndSyncFromSupabase();
+		});
+		this.unsubscribeSignOut = authState.onSignOut(() => {
+			this.reset();
 		});
 	}
 
@@ -214,14 +220,16 @@ class OstoslistaState {
 				return;
 			}
 			const reconciledId = getReconciledTempId('ostokset', targetId);
-			if (!reconciledId) return;
-			targetId = reconciledId;
-			const reconciled = { ...item, id: targetId };
-			await db.ostokset.delete(item.id);
-			await db.ostokset.put(reconciled);
-			this.items = this.items.map((i) =>
-				i.id === item.id || i.id === targetId ? reconciled : i
-			);
+			if (reconciledId) {
+				targetId = reconciledId;
+				const reconciled = { ...item, id: targetId };
+				await db.ostokset.delete(item.id);
+				await db.ostokset.put(reconciled);
+				this.items = this.items.map((i) =>
+					i.id === item.id || i.id === targetId ? reconciled : i
+				);
+			}
+			// If reconciledId is null, INSERT is in flight — enqueue UPDATE with tempId so flushSyncQueue resolves it.
 		}
 
 		await enqueueMutation('ostokset', 'UPDATE', payload, targetId);
@@ -243,9 +251,11 @@ class OstoslistaState {
 				const removed = await removePendingInsert('ostokset', targetId);
 				if (removed) continue;
 				const reconciledId = getReconciledTempId('ostokset', targetId);
-				if (!reconciledId) continue;
-				targetId = reconciledId;
-				await db.ostokset.delete(targetId);
+				if (reconciledId) {
+					targetId = reconciledId;
+					await db.ostokset.delete(targetId);
+				}
+				// If reconciledId is null, INSERT is in flight — enqueue DELETE with tempId so flushSyncQueue resolves it.
 			}
 			await enqueueMutation('ostokset', 'DELETE', undefined, targetId);
 		}
@@ -298,10 +308,12 @@ class OstoslistaState {
 				return { error: null };
 			}
 			const reconciledId = getReconciledTempId('ostokset', targetId);
-			if (!reconciledId) return { error: null };
-			targetId = reconciledId;
-			await db.ostokset.delete(targetId);
-			this.items = this.items.filter((i) => i.id !== targetId);
+			if (reconciledId) {
+				targetId = reconciledId;
+				await db.ostokset.delete(targetId);
+				this.items = this.items.filter((i) => i.id !== targetId);
+			}
+			// If reconciledId is null, INSERT is in flight — enqueue DELETE with tempId so flushSyncQueue resolves it.
 		}
 
 		await enqueueMutation('ostokset', 'DELETE', undefined, targetId);
@@ -364,7 +376,7 @@ class OstoslistaState {
 		});
 	}
 
-	cleanup() {
+	reset() {
 		if (this.unsubscribeOstokset) {
 			this.unsubscribeOstokset();
 			this.unsubscribeOstokset = null;
@@ -373,13 +385,26 @@ class OstoslistaState {
 			this.unsubscribeReconnect();
 			this.unsubscribeReconnect = null;
 		}
+		if (this.unsubscribeResume) {
+			this.unsubscribeResume();
+			this.unsubscribeResume = null;
+		}
+		this.items = [];
+		this.isLoading = false;
+		this.error = null;
+		this.fetchPromise = null;
+		this.initialized = false;
+	}
+
+	cleanup() {
+		this.reset();
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();
 			this.unsubscribeSync = null;
 		}
-		if (this.unsubscribeResume) {
-			this.unsubscribeResume();
-			this.unsubscribeResume = null;
+		if (this.unsubscribeSignOut) {
+			this.unsubscribeSignOut();
+			this.unsubscribeSignOut = null;
 		}
 	}
 }

@@ -11,7 +11,14 @@ import { supabase } from './supabase';
 const MAX_ATTEMPTS = 100;
 const lastAttemptMap = new Map<number, number>();
 const reconciledTempIds = new Map<string, string>();
+let inFlightEntryId: number | null = null;
 let tempSeq = 0;
+
+export function clearSyncQueueMemory(): void {
+	lastAttemptMap.clear();
+	reconciledTempIds.clear();
+	inFlightEntryId = null;
+}
 
 export function createTempId(): string {
 	return `temp_${Date.now()}_${++tempSeq}`;
@@ -112,7 +119,9 @@ export async function updatePendingInsert(
 	patch: Record<string, unknown>
 ): Promise<boolean> {
 	const entries = await db.syncQueue.where('tempId').equals(tempId).toArray();
-	const target = entries.find((e) => e.table === table && e.operation === 'INSERT');
+	const target = entries.find(
+		(e) => e.table === table && e.operation === 'INSERT' && e.id != null && e.id !== inFlightEntryId
+	);
 	if (!target || target.id == null) return false;
 
 	await db.syncQueue.update(target.id, {
@@ -130,7 +139,9 @@ export async function removePendingInsert(
 	tempId: number | string
 ): Promise<boolean> {
 	const entries = await db.syncQueue.where('tempId').equals(tempId).toArray();
-	const target = entries.find((e) => e.table === table && e.operation === 'INSERT');
+	const target = entries.find(
+		(e) => e.table === table && e.operation === 'INSERT' && e.id != null && e.id !== inFlightEntryId
+	);
 	if (!target || target.id == null) return false;
 
 	await db.syncQueue.delete(target.id);
@@ -177,7 +188,15 @@ export async function flushSyncQueue(force = false): Promise<void> {
 			console.log(`[SyncQueue] Flushing ${entries.length} queued mutation(s)…`);
 
 			let hasProcessedAny = false;
+			let deferredAny = false;
+			let reconciledAny = false;
 			const blockedRecords = new Set<string>();
+			const pendingInsertKeys = new Set<string>();
+			for (const entry of entries) {
+				if (entry.operation === 'INSERT' && entry.tempId != null) {
+					pendingInsertKeys.add(`${entry.table}:${entry.tempId}`);
+				}
+			}
 
 			for (const entry of entries) {
 				const recordKey =
@@ -206,11 +225,27 @@ export async function flushSyncQueue(force = false): Promise<void> {
 					lastAttemptMap.set(entry.id, Date.now());
 				}
 
-				const success = await replayEntry(entry);
-				if (success) {
+				inFlightEntryId = entry.id ?? null;
+				let result: ReplayResult;
+				try {
+					result = await replayEntry(entry, pendingInsertKeys);
+				} finally {
+					inFlightEntryId = null;
+				}
+
+				if (result === 'ok' || result === 'discard') {
 					await db.syncQueue.delete(entry.id!);
 					if (entry.id != null) lastAttemptMap.delete(entry.id);
+					if (entry.operation === 'INSERT' && entry.tempId != null) {
+						pendingInsertKeys.delete(`${entry.table}:${entry.tempId}`);
+						if (result === 'ok') {
+							reconciledAny = true;
+						}
+					}
 					hasProcessedAny = true;
+				} else if (result === 'defer') {
+					deferredAny = true;
+					if (recordKey) blockedRecords.add(recordKey);
 				} else {
 					if (recordKey) blockedRecords.add(recordKey);
 					// Increment attempts; if too many, abandon
@@ -218,11 +253,18 @@ export async function flushSyncQueue(force = false): Promise<void> {
 						console.warn('[SyncQueue] Max attempts reached, discarding entry:', entry);
 						await db.syncQueue.delete(entry.id!);
 						if (entry.id != null) lastAttemptMap.delete(entry.id);
+						if (entry.operation === 'INSERT' && entry.tempId != null) {
+							pendingInsertKeys.delete(`${entry.table}:${entry.tempId}`);
+						}
 						hasProcessedAny = true;
 					} else {
 						await db.syncQueue.update(entry.id!, { attempts: entry.attempts + 1 });
 					}
 				}
+			}
+
+			if (deferredAny && reconciledAny) {
+				pendingFlush = true;
 			}
 
 			if (hasProcessedAny) {
@@ -232,6 +274,7 @@ export async function flushSyncQueue(force = false): Promise<void> {
 			currentForce = pendingForce;
 		} while (pendingFlush);
 	} finally {
+		inFlightEntryId = null;
 		isFlushing = false;
 	}
 }
@@ -239,12 +282,30 @@ export async function flushSyncQueue(force = false): Promise<void> {
 // ----------------------------------------------------------------
 // Replay a single queue entry
 // ----------------------------------------------------------------
-async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
+type ReplayResult = 'ok' | 'defer' | 'retry' | 'discard';
+
+async function replayEntry(
+	entry: SyncQueueEntry,
+	pendingInsertKeys: Set<string>
+): Promise<ReplayResult> {
 	try {
 		let error: unknown = null;
 
 		if (entry.operation === 'INSERT') {
 			let payload = { ...(entry.payload || {}) };
+
+			if (entry.table === 'suoritukset' && isTempId(payload.tehtava_id)) {
+				const tempTaskId = String(payload.tehtava_id);
+				const resolvedTaskId = getReconciledTempId('tehtavat', tempTaskId);
+				if (resolvedTaskId != null) {
+					payload.tehtava_id = resolvedTaskId;
+				} else if (pendingInsertKeys.has(`tehtavat:${tempTaskId}`)) {
+					return 'defer';
+				} else {
+					console.warn('[SyncQueue] Unresolvable temp tehtava_id, discarding completion:', entry);
+					return 'discard';
+				}
+			}
 
 			if (entry.table === 'ostokset') {
 				const hasCompleted = (payload as any).completed !== undefined;
@@ -269,6 +330,10 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 				if (entry.table === 'tehtavat') {
 					await db.tehtavat.delete(entry.tempId);
 					await db.tehtavat.put(inserted as Tehtava);
+					await db.suoritukset
+						.where('tehtava_id')
+						.equals(entry.tempId)
+						.modify({ tehtava_id: inserted.id });
 				} else if (entry.table === 'suoritukset') {
 					await db.suoritukset.delete(entry.tempId);
 					await db.suoritukset.put(inserted as Suoritus);
@@ -285,9 +350,21 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 				}
 			}
 		} else if (entry.operation === 'UPDATE') {
-			// Skip invalid temp ID updates
-			if (entry.recordId == null || isTempId(entry.recordId)) {
-				return true;
+			if (entry.recordId == null) {
+				return 'discard';
+			}
+
+			let targetId: number | string = entry.recordId;
+			if (isTempId(targetId)) {
+				const resolvedId = getReconciledTempId(entry.table, targetId);
+				if (resolvedId != null) {
+					targetId = resolvedId;
+				} else if (pendingInsertKeys.has(`${entry.table}:${targetId}`)) {
+					return 'defer';
+				} else {
+					console.warn('[SyncQueue] Unresolvable temp recordId, discarding UPDATE:', entry);
+					return 'discard';
+				}
 			}
 
 			let payload = { ...(entry.payload || {}) };
@@ -303,15 +380,27 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 			const result = await supabase
 				.from(entry.table)
 				.update(payload as any)
-				.eq('id', entry.recordId);
+				.eq('id', targetId);
 			error = result.error;
 		} else if (entry.operation === 'DELETE') {
-			// Skip invalid temp ID deletes
-			if (entry.recordId == null || isTempId(entry.recordId)) {
-				return true;
+			if (entry.recordId == null) {
+				return 'discard';
 			}
 
-			const result = await supabase.from(entry.table).delete().eq('id', entry.recordId);
+			let targetId: number | string = entry.recordId;
+			if (isTempId(targetId)) {
+				const resolvedId = getReconciledTempId(entry.table, targetId);
+				if (resolvedId != null) {
+					targetId = resolvedId;
+				} else if (pendingInsertKeys.has(`${entry.table}:${targetId}`)) {
+					return 'defer';
+				} else {
+					console.warn('[SyncQueue] Unresolvable temp recordId, discarding DELETE:', entry);
+					return 'discard';
+				}
+			}
+
+			const result = await supabase.from(entry.table).delete().eq('id', targetId);
 			error = result.error;
 		}
 
@@ -322,15 +411,15 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 			const code = (error as any)?.code;
 			if (status === 400 || code === 'PGRST204' || code === '42703' || code === '22P02') {
 				console.warn('[SyncQueue] Schema or syntax error in entry, discarding unrecoverable mutation:', entry);
-				return true; // Mark as handled so it gets purged from queue
+				return 'discard';
 			}
-			return false;
+			return 'retry';
 		}
 
-		return true;
+		return 'ok';
 	} catch (err) {
 		console.error('[SyncQueue] Unexpected error replaying entry:', entry, err);
-		return false;
+		return 'retry';
 	}
 }
 

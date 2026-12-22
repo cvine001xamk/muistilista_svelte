@@ -16,6 +16,7 @@ import {
 	updatePendingInsert
 } from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
+import { authState } from '$lib/auth.svelte';
 import { subscribeTable } from '$lib/realtime';
 
 class CompletionsState {
@@ -25,10 +26,15 @@ class CompletionsState {
 	error = $state<string | null>(null);
 	private unsubscribeSuoritukset: (() => void) | null = null;
 	private unsubscribeSync: (() => void) | null = null;
+	private unsubscribeSignOut: (() => void) | null = null;
 
 	constructor() {
 		this.unsubscribeSync = onSyncComplete(() => {
+			if (!this.initialized) return;
 			this.fetchAndSyncFromSupabase();
+		});
+		this.unsubscribeSignOut = authState.onSignOut(() => {
+			this.reset();
 		});
 	}
 
@@ -184,14 +190,26 @@ class CompletionsState {
 		});
 	}
 
-	cleanup() {
+	reset() {
 		if (this.unsubscribeSuoritukset) {
 			this.unsubscribeSuoritukset();
 			this.unsubscribeSuoritukset = null;
 		}
+		this.suoritukset = [];
+		this.isLoading = false;
+		this.error = null;
+		this.initialized = false;
+	}
+
+	cleanup() {
+		this.reset();
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();
 			this.unsubscribeSync = null;
+		}
+		if (this.unsubscribeSignOut) {
+			this.unsubscribeSignOut();
+			this.unsubscribeSignOut = null;
 		}
 	}
 }
