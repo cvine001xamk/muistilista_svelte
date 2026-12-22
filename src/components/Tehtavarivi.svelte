@@ -3,9 +3,8 @@
 	import TehtavaDialog from './TehtavaDialog.svelte';
 	import { globalState } from '$lib/state.svelte';
 	import { toastState } from '$lib/toast.svelte';
-	import { writable } from 'svelte/store';
 
-	const customOpen = writable(false);
+	let dialogOpen = $state(false);
 
 	type EnrichedTehtava = Tehtava & {
 		remainingTime: number;
@@ -153,7 +152,7 @@
 			e.stopPropagation();
 			return;
 		}
-		customOpen.set(true);
+		dialogOpen = true;
 	}
 </script>
 
@@ -225,7 +224,7 @@
 	</button>
 </div>
 
-<TehtavaDialog {customOpen} {tehtava} />
+<TehtavaDialog bind:open={dialogOpen} {tehtava} />
 
 <style>
 	.swipe-container {

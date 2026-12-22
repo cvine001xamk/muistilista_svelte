@@ -7,9 +7,15 @@
 
 import { supabase } from '$lib/supabase';
 import { db } from '$lib/db';
-import { enqueueMutation, getPendingMutationIds, onSyncComplete } from '$lib/syncQueue';
+import {
+	enqueueMutation,
+	getPendingMutationIds,
+	getReconciledTempId,
+	onSyncComplete,
+	removePendingInsert,
+	updatePendingInsert
+} from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
-import { globalState } from '$lib/state.svelte';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
 class CompletionsState {
@@ -102,25 +108,15 @@ class CompletionsState {
 		// 2. Persist to IDB
 		await db.suoritukset.put(updatedItem);
 
-		if (connectivity.isOnline) {
-			const { error } = await supabase
-				.from('suoritukset')
-				.update({ suoritettu: newDateISO })
-				.eq('id', suoritus.id);
-
-			if (error) {
-				console.error('[CompletionsState] Error updating suoritus, queueing:', error);
-				await enqueueMutation('suoritukset', 'UPDATE', { suoritettu: newDateISO }, suoritus.id);
-				await connectivity.refreshPendingCount();
-				return { error: null };
-			}
-			globalState.fetchAndSyncFromSupabase();
-			return { error: null };
-		} else {
-			await enqueueMutation('suoritukset', 'UPDATE', { suoritettu: newDateISO }, suoritus.id);
-			await connectivity.refreshPendingCount();
-			return { error: null };
+		// 3. Queue for sync (flushed immediately if online)
+		const payload = { suoritettu: newDateISO };
+		const updatedInQueue = await updatePendingInsert('suoritukset', suoritus.id, payload);
+		if (!updatedInQueue) {
+			const reconciledId = getReconciledTempId('suoritukset', suoritus.id);
+			await enqueueMutation('suoritukset', 'UPDATE', payload, reconciledId ?? suoritus.id);
 		}
+		await connectivity.refreshPendingCount();
+		return { error: null };
 	}
 
 	async deleteSuoritus(id: number): Promise<{ error: unknown }> {
@@ -130,22 +126,14 @@ class CompletionsState {
 		// 2. Remove from IDB
 		await db.suoritukset.delete(id);
 
-		if (connectivity.isOnline) {
-			const { error } = await supabase.from('suoritukset').delete().eq('id', id);
-
-			if (error) {
-				console.error('[CompletionsState] Error deleting suoritus, queueing:', error);
-				await enqueueMutation('suoritukset', 'DELETE', undefined, id);
-				await connectivity.refreshPendingCount();
-				return { error: null };
-			}
-			globalState.fetchAndSyncFromSupabase();
-			return { error: null };
-		} else {
-			await enqueueMutation('suoritukset', 'DELETE', undefined, id);
-			await connectivity.refreshPendingCount();
-			return { error: null };
+		// 3. Queue for sync (flushed immediately if online)
+		const removedPending = await removePendingInsert('suoritukset', id);
+		if (!removedPending) {
+			const reconciledId = getReconciledTempId('suoritukset', id);
+			await enqueueMutation('suoritukset', 'DELETE', undefined, reconciledId ?? id);
 		}
+		await connectivity.refreshPendingCount();
+		return { error: null };
 	}
 
 	private setupSubscription() {

@@ -3,7 +3,6 @@
 	import { completionsState } from '$lib/completions.svelte';
 
 	import SuoritusDialog from '../../components/SuoritusDialog.svelte';
-	import { writable } from 'svelte/store';
 
 	// Initialize completionsState
 	$effect(() => {
@@ -13,12 +12,12 @@
 	let selectedTehtava = $state<string | null>(null);
 
 	// Dialog state
-	const dialogOpen = writable(false);
+	let dialogOpen = $state(false);
 	let selectedSuoritus = $state<Suoritus | null>(null);
 
 	function openEditDialog(suoritus: Suoritus) {
 		selectedSuoritus = suoritus;
-		dialogOpen.set(true);
+		dialogOpen = true;
 	}
 
 	const activeSuoritukset = $derived(completionsState.suoritukset);
@@ -125,7 +124,7 @@
 	</div>
 {/if}
 
-<SuoritusDialog customOpen={dialogOpen} suoritus={selectedSuoritus} />
+<SuoritusDialog bind:open={dialogOpen} suoritus={selectedSuoritus} />
 
 <style>
 	table {

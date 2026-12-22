@@ -14,7 +14,14 @@
 import { supabase } from '$lib/supabase';
 import { laskeJaljellaOlevaAika } from '$lib';
 import { db } from '$lib/db';
-import { enqueueMutation, getPendingMutationIds, onSyncComplete } from '$lib/syncQueue';
+import {
+	enqueueMutation,
+	getPendingMutationIds,
+	getReconciledTempId,
+	onSyncComplete,
+	removePendingInsert,
+	updatePendingInsert
+} from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
 import { authState } from '$lib/auth.svelte';
 import type { RealtimeChannel } from '@supabase/supabase-js';
@@ -203,44 +210,10 @@ class GlobalState {
 		// 2. Persist to IDB
 		await db.tehtavat.put(newTehtava);
 
-		if (connectivity.isOnline) {
-			// 3a. Online: write to Supabase
-			const { data: inserted, error } = await supabase
-				.from('tehtavat')
-				.insert(data)
-				.select()
-				.single();
-
-			if (error) {
-				console.error('[GlobalState] Error inserting tehtava, queueing:', error);
-				// Queue mutation with tempId for later reconciliation
-				await enqueueMutation('tehtavat', 'INSERT', data as any, undefined, tempId);
-				await connectivity.refreshPendingCount();
-				return { error: null }; // handled optimistically
-			}
-
-			// Replace temp entry with real server entry
-			if (inserted) {
-				await db.tehtavat.delete(tempId);
-				await db.tehtavat.put(inserted as Tehtava);
-				this.tehtavat = this.tehtavat.map((t) =>
-					t.id === tempId
-						? {
-								...inserted,
-								remainingTime: laskeJaljellaOlevaAika(inserted, null),
-								edellinenSuoritus: null
-							}
-						: t
-				);
-				this.updateStateAndSort();
-			}
-			return { error: null };
-		} else {
-			// 3b. Offline: queue for later sync
-			await enqueueMutation('tehtavat', 'INSERT', data as any, undefined, tempId);
-			await connectivity.refreshPendingCount();
-			return { error: null };
-		}
+		// 3. Queue for sync (flushed immediately if online)
+		await enqueueMutation('tehtavat', 'INSERT', data, undefined, tempId);
+		await connectivity.refreshPendingCount();
+		return { error: null };
 	}
 
 	/** Mark a task as completed (suorita) */
@@ -286,47 +259,18 @@ class GlobalState {
 			await db.tehtavat.update(tehtava.id, { edellinen_suoritus: now });
 		}
 
-		if (connectivity.isOnline) {
-			// 3a. Online: write suoritus to Supabase
-			const { data: insertedSuoritus, error } = await supabase
-				.from('suoritukset')
-				.insert(suoritusData)
-				.select()
-				.single();
-
-			if (error) {
-				console.error('[GlobalState] Error inserting suoritus, queueing:', error);
-				await enqueueMutation('suoritukset', 'INSERT', suoritusData as any, undefined, tempSuoritusId);
-				if (tehtava.kertasuoritus) {
-					await enqueueMutation('tehtavat', 'DELETE', undefined, tehtava.id);
-				}
-				await connectivity.refreshPendingCount();
-				return { error: null, suoritusId: tempSuoritusId, previousEdellinenSuoritus };
+		// 3. Queue for sync (flushed immediately if online)
+		await enqueueMutation('suoritukset', 'INSERT', suoritusData, undefined, tempSuoritusId);
+		if (tehtava.kertasuoritus) {
+			const removedPending = await removePendingInsert('tehtavat', tehtava.id);
+			if (!removedPending) {
+				const reconciledId = getReconciledTempId('tehtavat', tehtava.id);
+				await enqueueMutation('tehtavat', 'DELETE', undefined, reconciledId ?? tehtava.id);
 			}
-
-			if (insertedSuoritus) {
-				await db.suoritukset.delete(tempSuoritusId);
-				await db.suoritukset.put(insertedSuoritus as Suoritus);
-			}
-
-			if (tehtava.kertasuoritus) {
-				await supabase.from('tehtavat').delete().eq('id', tehtava.id);
-			}
-
-			return {
-				error: null,
-				suoritusId: insertedSuoritus?.id ?? tempSuoritusId,
-				previousEdellinenSuoritus
-			};
-		} else {
-			// 3b. Offline: queue
-			await enqueueMutation('suoritukset', 'INSERT', suoritusData as any, undefined, tempSuoritusId);
-			if (tehtava.kertasuoritus) {
-				await enqueueMutation('tehtavat', 'DELETE', undefined, tehtava.id);
-			}
-			await connectivity.refreshPendingCount();
-			return { error: null, suoritusId: tempSuoritusId, previousEdellinenSuoritus };
 		}
+		await connectivity.refreshPendingCount();
+
+		return { error: null, suoritusId: tempSuoritusId, previousEdellinenSuoritus };
 	}
 
 	/** Undo a task completion */
@@ -350,12 +294,7 @@ class GlobalState {
 				suoritusvali: tehtava.suoritusvali,
 				kertasuoritus: tehtava.kertasuoritus
 			};
-
-			if (connectivity.isOnline) {
-				await supabase.from('tehtavat').insert(insertData);
-			} else {
-				await enqueueMutation('tehtavat', 'INSERT', insertData);
-			}
+			await enqueueMutation('tehtavat', 'INSERT', insertData);
 		} else {
 			this.tehtavat = this.tehtavat.map((t) =>
 				t.id === tehtava.id
@@ -371,10 +310,14 @@ class GlobalState {
 		this.updateStateAndSort();
 
 		await db.suoritukset.delete(suoritusId);
-		if (connectivity.isOnline) {
-			await supabase.from('suoritukset').delete().eq('id', suoritusId);
-		} else {
-			await enqueueMutation('suoritukset', 'DELETE', undefined, suoritusId);
+		const removedPending = await removePendingInsert('suoritukset', suoritusId);
+		if (!removedPending) {
+			const reconciledId = getReconciledTempId('suoritukset', suoritusId);
+			const targetId = reconciledId ?? suoritusId;
+			if (reconciledId) {
+				await db.suoritukset.delete(Number(reconciledId));
+			}
+			await enqueueMutation('suoritukset', 'DELETE', undefined, targetId);
 		}
 		await connectivity.refreshPendingCount();
 	}
@@ -399,20 +342,14 @@ class GlobalState {
 		// 2. Persist to IDB
 		await db.tehtavat.update(id, updates);
 
-		if (connectivity.isOnline) {
-			const { error } = await supabase.from('tehtavat').update(updates).eq('id', id);
-			if (error) {
-				console.error('[GlobalState] Error updating tehtava, queueing:', error);
-				await enqueueMutation('tehtavat', 'UPDATE', updates as any, id);
-				await connectivity.refreshPendingCount();
-				return { error: null };
-			}
-			return { error: null };
-		} else {
-			await enqueueMutation('tehtavat', 'UPDATE', updates as any, id);
-			await connectivity.refreshPendingCount();
-			return { error: null };
+		// 3. Queue for sync (flushed immediately if online)
+		const updatedInQueue = await updatePendingInsert('tehtavat', id, updates);
+		if (!updatedInQueue) {
+			const reconciledId = getReconciledTempId('tehtavat', id);
+			await enqueueMutation('tehtavat', 'UPDATE', updates, reconciledId ?? id);
 		}
+		await connectivity.refreshPendingCount();
+		return { error: null };
 	}
 
 	/** Delete a task */
@@ -425,20 +362,14 @@ class GlobalState {
 		// 2. Remove from IDB
 		await db.tehtavat.delete(id);
 
-		if (connectivity.isOnline) {
-			const { error } = await supabase.from('tehtavat').delete().eq('id', id);
-			if (error) {
-				console.error('[GlobalState] Error deleting tehtava, queueing:', error);
-				await enqueueMutation('tehtavat', 'DELETE', undefined, id);
-				await connectivity.refreshPendingCount();
-				return { error: null, deletedTask: backup };
-			}
-			return { error: null, deletedTask: backup };
-		} else {
-			await enqueueMutation('tehtavat', 'DELETE', undefined, id);
-			await connectivity.refreshPendingCount();
-			return { error: null, deletedTask: backup };
+		// 3. Queue for sync (flushed immediately if online)
+		const removedPending = await removePendingInsert('tehtavat', id);
+		if (!removedPending) {
+			const reconciledId = getReconciledTempId('tehtavat', id);
+			await enqueueMutation('tehtavat', 'DELETE', undefined, reconciledId ?? id);
 		}
+		await connectivity.refreshPendingCount();
+		return { error: null, deletedTask: backup };
 	}
 
 	/** Undo a task deletion */
@@ -454,11 +385,7 @@ class GlobalState {
 			kertasuoritus: tehtava.kertasuoritus
 		};
 
-		if (connectivity.isOnline) {
-			await supabase.from('tehtavat').insert(insertData);
-		} else {
-			await enqueueMutation('tehtavat', 'INSERT', insertData);
-		}
+		await enqueueMutation('tehtavat', 'INSERT', insertData);
 		await connectivity.refreshPendingCount();
 	}
 

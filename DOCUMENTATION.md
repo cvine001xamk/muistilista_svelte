@@ -76,8 +76,8 @@ src/
 - [x] Remove unused helpers `haeTehtavat` and `haeSuoritukset` from `src/lib/index.ts`.
 - [x] Remove dead SSR `load` files (`src/routes/+page.ts`, `ostoslista/+page.ts`, `suoritukset/+page.ts`) and unused `data` / `initialTehtavat` fallbacks.
 - [ ] Unify `tempId` format across `tehtavat` (currently `Date.now()` numbers) and `ostokset` (`temp_*` strings).
-- [ ] Route `state.svelte.ts` and `completions.svelte.ts` writes through the same queue-first `enqueueMutation()` + `connectivity.refreshPendingCount()` pattern as `ostoslista.svelte.ts` (removes duplicated online/offline branches).
-- [ ] Extract shared dialog logic/CSS (`isOutside`, pointer handlers, `confirmPoista` timeout, `<dialog>` styles) from `TehtavaDialog.svelte` and `SuoritusDialog.svelte`, and replace `writable(false)` stores with `$bindable(false)`.
+- [x] Route `state.svelte.ts` and `completions.svelte.ts` writes through the same queue-first `enqueueMutation()` + `connectivity.refreshPendingCount()` pattern as `ostoslista.svelte.ts` (removes duplicated online/offline branches).
+- [x] Extract shared dialog logic/CSS (`isOutside`, pointer handlers, `confirmPoista` timeout, `<dialog>` styles) from `TehtavaDialog.svelte` and `SuoritusDialog.svelte`, and replace `writable(false)` stores with `$bindable(false)`.
 - [~] Deduplicate the user pill, sign-out button, and notification bell markup in `Navigaatio.svelte` *(pending)* — `.neon` defined once in `app.css` *(done)*.
 - [x] Remove `:global(body)` font override in `src/routes/sesongissa/+page.svelte` so `Gabarito` stays consistent.
 - [ ] Audit `.env` / secrets handling (ensure keys are environment-only and rotate any exposed keys).
@@ -111,4 +111,4 @@ src/
 
 ---
 
-_Last updated: December 20, 2026_
+_Last updated: December 22, 2026_

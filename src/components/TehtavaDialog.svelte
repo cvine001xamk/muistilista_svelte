@@ -1,13 +1,11 @@
 <script lang="ts">
 	import { globalState } from '$lib/state.svelte';
 	import { toastState } from '$lib/toast.svelte';
+	import { ConfirmAction } from '$lib/confirmAction.svelte';
 	import PenIcon from '../lib/icons/SquarePenIcon.svelte';
-	import type { Writable } from 'svelte/store';
+	import ModalDialog from './ModalDialog.svelte';
 
-	let { tehtava, customOpen }: { tehtava: Tehtava; customOpen: Writable<boolean> } = $props();
-
-	let dialogEl: HTMLDialogElement | undefined = $state();
-	let pressedOutside = false;
+	let { tehtava, open = $bindable(false) }: { tehtava: Tehtava; open?: boolean } = $props();
 
 	let updatedValues = $state({
 		nimi: tehtava.nimi,
@@ -16,43 +14,12 @@
 	});
 
 	let editing: boolean = $state(false);
-	let confirmPoista: boolean = $state(false);
-	let resetPoistaTimeout: ReturnType<typeof setTimeout>;
+	const confirmPoista = new ConfirmAction();
 	let isBusy = $state(false);
 
-	$effect(() => {
-		if (!dialogEl) return;
-		if ($customOpen && !dialogEl.open) {
-			dialogEl.showModal();
-		} else if (!$customOpen && dialogEl.open) {
-			dialogEl.close();
-		}
-	});
-
 	function handleClose() {
-		if ($customOpen) {
-			customOpen.set(false);
-		}
 		editing = false;
-		confirmPoista = false;
-	}
-
-	function isOutside(e: PointerEvent, dialog: HTMLDialogElement): boolean {
-		const r = dialog.getBoundingClientRect();
-		return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-	}
-
-	function handlePointerDown(e: PointerEvent) {
-		if (!dialogEl || 'closedBy' in HTMLDialogElement.prototype) return;
-		pressedOutside = isOutside(e, dialogEl);
-	}
-
-	function handlePointerUp(e: PointerEvent) {
-		if (!dialogEl || 'closedBy' in HTMLDialogElement.prototype) return;
-		if (pressedOutside && isOutside(e, dialogEl)) {
-			dialogEl.close();
-		}
-		pressedOutside = false;
+		confirmPoista.reset();
 	}
 
 	async function handleSubmit(e: SubmitEvent): Promise<void> {
@@ -65,7 +32,7 @@
 
 		isBusy = false;
 		if (!error) {
-			customOpen.set(false);
+			open = false;
 		}
 	}
 
@@ -76,7 +43,7 @@
 		const result = await globalState.suoritaTehtava(tehtava);
 
 		isBusy = false;
-		customOpen.set(false);
+		open = false;
 
 		// Show Undo Toast
 		toastState.show(`"${tehtava.nimi}" merkitty suoritetuksi`, {
@@ -94,19 +61,13 @@
 	}
 
 	async function poista(id: number): Promise<void> {
-		if (!confirmPoista) {
-			confirmPoista = true;
-			resetPoistaTimeout = setTimeout(() => (confirmPoista = false), 3000);
-			return;
-		}
-		clearTimeout(resetPoistaTimeout);
-		if (isBusy) return;
+		if (!confirmPoista.trigger() || isBusy) return;
 		isBusy = true;
 
 		const result = await globalState.deleteTehtava(id);
 
 		isBusy = false;
-		customOpen.set(false);
+		open = false;
 
 		// Show Undo Toast
 		if (result.deletedTask) {
@@ -121,15 +82,7 @@
 	}
 </script>
 
-<dialog
-	bind:this={dialogEl}
-	{...{ closedby: 'any' } as Record<string, any>}
-	aria-labelledby="tehtava-dialog-title"
-	onclose={handleClose}
-	onpointerdown={handlePointerDown}
-	onpointerup={handlePointerUp}
-	class="m-auto max-h-[85dvh] w-[90vw] max-w-[450px] rounded-xl bg-white p-6 shadow-lg"
->
+<ModalDialog bind:open labelledBy="tehtava-dialog-title" onClose={handleClose}>
 	<div class="flex flex-col gap-4">
 		<button
 			type="button"
@@ -201,16 +154,16 @@
 					onclick={() => poista(tehtava.id)}
 					disabled={isBusy}
 					class="flex min-h-[52px] items-center justify-center rounded-xl px-6 py-3 text-base font-semibold shadow-md transition-all active:scale-[0.98] disabled:opacity-60
-					{!confirmPoista
+					{!confirmPoista.armed
 						? 'bg-gradient-to-r from-red-400 to-red-500 text-gray-800'
 						: 'bg-gradient-to-r from-red-600 to-red-700 text-white'}"
 				>
-					{!confirmPoista ? 'Poista' : 'Vahvista poisto?'}
+					{!confirmPoista.armed ? 'Poista' : 'Vahvista poisto?'}
 				</button>
 				<button
 					type="button"
 					autofocus
-					onclick={() => customOpen.set(false)}
+					onclick={() => (open = false)}
 					class="flex min-h-[52px] items-center justify-center rounded-xl bg-gray-200 px-6 py-3 text-base font-semibold text-gray-800 shadow-md transition-all hover:bg-gray-300 active:scale-[0.98]"
 				>
 					Sulje
@@ -218,63 +171,4 @@
 			</div>
 		{/if}
 	</div>
-</dialog>
-
-<style>
-	dialog {
-		opacity: 0;
-		transition-property: opacity, transform, display, overlay;
-		transition-duration: 0.25s;
-		transition-timing-function: ease-out;
-		transition-behavior: allow-discrete;
-
-		@media (prefers-reduced-motion: no-preference) {
-			transform: scale(0.95);
-		}
-	}
-
-	dialog[open] {
-		opacity: 1;
-
-		@starting-style {
-			opacity: 0;
-		}
-
-		@media (prefers-reduced-motion: no-preference) {
-			transform: scale(1);
-
-			@starting-style {
-				transform: scale(0.95);
-			}
-		}
-	}
-
-	dialog:modal {
-		overscroll-behavior: contain;
-	}
-
-	dialog::backdrop {
-		overflow: hidden;
-		overscroll-behavior: contain;
-		background-color: rgb(0 0 0 / 0);
-		transition-property: background-color, display, overlay;
-		transition-duration: 0.25s;
-		transition-timing-function: ease-out;
-		transition-behavior: allow-discrete;
-	}
-
-	dialog[open]::backdrop {
-		background-color: rgb(0 0 0 / 0.5);
-
-		@starting-style {
-			background-color: rgb(0 0 0 / 0);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		dialog,
-		dialog::backdrop {
-			transition-duration: 0.1s;
-		}
-	}
-</style>
+</ModalDialog>
