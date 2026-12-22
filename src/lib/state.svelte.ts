@@ -42,7 +42,15 @@ class GlobalState {
 	private unsubscribeSync: (() => void) | null = null;
 	private unsubscribeResume: (() => void) | null = null;
 	private unsubscribeSignOut: (() => void) | null = null;
+	private midnightTimer: ReturnType<typeof setTimeout> | null = null;
 	private fetchPromise: Promise<void> | null = null;
+
+	private handleVisibilityOrFocus = () => {
+		if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+		if (!this.initialized) return;
+		this.recalculateRemainingTimes();
+		this.scheduleMidnightRefresh();
+	};
 
 	constructor() {
 		if (typeof window !== 'undefined' && 'Notification' in window) {
@@ -70,11 +78,16 @@ class GlobalState {
 		// 1. Load cached tasks from IndexedDB immediately (instant, <5ms)
 		await this.loadFromIDB();
 
-		// 2. Set up Realtime subscription and wake-up/reconnect listener
+		// 2. Set up Realtime subscription, wake-up/reconnect listener, and midnight timer
 		this.setupSubscription();
 		this.unsubscribeResume = connectivity.onResumeOrOnline(() => {
 			this.resyncAndEnsureSubscription();
 		});
+		if (typeof window !== 'undefined') {
+			document.addEventListener('visibilitychange', this.handleVisibilityOrFocus);
+			window.addEventListener('focus', this.handleVisibilityOrFocus);
+		}
+		this.scheduleMidnightRefresh();
 
 		// 3. Fetch fresh data from Supabase in the background without blocking startup
 		if (connectivity.isOnline) {
@@ -82,7 +95,41 @@ class GlobalState {
 		}
 	}
 
+	private clearMidnightTimer() {
+		if (this.midnightTimer) {
+			clearTimeout(this.midnightTimer);
+			this.midnightTimer = null;
+		}
+	}
+
+	private recalculateRemainingTimes() {
+		if (this.tehtavat.length === 0) return;
+		this.tehtavat = this.tehtavat.map((t) => ({
+			...t,
+			remainingTime: laskeJaljellaOlevaAika(t, t.edellinenSuoritus)
+		}));
+		this.updateStateAndSort();
+	}
+
+	private scheduleMidnightRefresh() {
+		this.clearMidnightTimer();
+		if (typeof window === 'undefined') return;
+
+		const now = new Date();
+		const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+		const delayMs = Math.max(1_000, nextMidnight.getTime() - now.getTime());
+
+		this.midnightTimer = setTimeout(() => {
+			this.midnightTimer = null;
+			if (!this.initialized) return;
+			this.recalculateRemainingTimes();
+			this.scheduleMidnightRefresh();
+		}, delayMs);
+	}
+
 	private resyncAndEnsureSubscription() {
+		this.recalculateRemainingTimes();
+		this.scheduleMidnightRefresh();
 		if (!connectivity.isOnline) return;
 		ensureRealtime();
 		this.fetchAndSyncFromSupabase();
@@ -545,6 +592,11 @@ class GlobalState {
 	}
 
 	reset() {
+		this.clearMidnightTimer();
+		if (typeof window !== 'undefined') {
+			document.removeEventListener('visibilitychange', this.handleVisibilityOrFocus);
+			window.removeEventListener('focus', this.handleVisibilityOrFocus);
+		}
 		if (this.unsubscribeTehtavat) {
 			this.unsubscribeTehtavat();
 			this.unsubscribeTehtavat = null;

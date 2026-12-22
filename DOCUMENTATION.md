@@ -90,8 +90,8 @@ src/
   - `loadFromIDB()` uses `orderBy('id').reverse()` instead of `orderBy('suoritettu').reverse()`, which breaks with mixed numeric server IDs and `temp_*` string IDs and hides backdated edits.
   - Realtime `INSERT` prepends without capping at 100 or reconciling an existing optimistic `temp_*` row, briefly showing duplicates.
 - [x] **Normalize calendar dates vs timestamps** ([index.ts](src/lib/index.ts), [SuoritusDialog.svelte](src/components/SuoritusDialog.svelte)): `SuoritusDialog` saves `YYYY-MM-DD` (parsed by `new Date()` as UTC midnight), whereas `suoritaTehtava()` stores full ISO timestamps. Parse `YYYY-MM-DD` explicitly in local time (or store a consistent ISO format) so `laskeJaljellaOlevaAika()` and sorting don't shift by timezone offset.
-- [ ] **Fix stale form state in `TehtavaDialog.svelte`** ([TehtavaDialog.svelte](src/components/TehtavaDialog.svelte)): `updatedValues` is initialized once at mount; reset it when the dialog opens or editing starts so Realtime updates aren't overwritten by stale values.
-- [ ] **Recalculate `remainingTime` over time & on offline resume** ([state.svelte.ts](src/lib/state.svelte.ts)): If the app stays open across midnight or resumes while offline, urgency colors and `tasksWithLessThanOneDay` badge never update until the next mutation or online fetch. Re-run `enrichTehtavat()` + `updateStateAndSort()` on resume (even offline) and at the next local midnight.
+- [x] **Fix stale form state in `TehtavaDialog.svelte`** ([TehtavaDialog.svelte](src/components/TehtavaDialog.svelte)): `updatedValues` is initialized once at mount; reset it when the dialog opens or editing starts so Realtime updates aren't overwritten by stale values.
+- [x] **Recalculate `remainingTime` over time & on offline resume** ([state.svelte.ts](src/lib/state.svelte.ts)): If the app stays open across midnight or resumes while offline, urgency colors and `tasksWithLessThanOneDay` badge never update until the next mutation or online fetch. Re-run `enrichTehtavat()` + `updateStateAndSort()` on resume (even offline) and at the next local midnight.
 
 ### Efficiency & Performance
 

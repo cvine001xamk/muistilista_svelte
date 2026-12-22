@@ -17,6 +17,21 @@
 	const confirmPoista = new ConfirmAction();
 	let isBusy = $state(false);
 
+	function resetFormValues() {
+		updatedValues = {
+			nimi: tehtava.nimi,
+			suoritusvali: tehtava.suoritusvali,
+			kertasuoritus: tehtava.kertasuoritus
+		};
+	}
+
+	// Keep form values synced with latest task props whenever the dialog opens
+	$effect(() => {
+		if (open) {
+			resetFormValues();
+		}
+	});
+
 	function handleClose() {
 		editing = false;
 		confirmPoista.reset();
@@ -87,7 +102,10 @@
 		<button
 			type="button"
 			aria-label="Muokkaa tehtävää"
-			onclick={() => (editing = !editing)}
+			onclick={() => {
+				editing = !editing;
+				if (editing) resetFormValues();
+			}}
 			class="flex justify-end {editing ? 'text-sky-600' : ''}"
 		>
 			<PenIcon />
