@@ -16,16 +16,15 @@ import {
 	updatePendingInsert
 } from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { ensureRealtime, onRealtimeReconnect, subscribeTable } from '$lib/realtime';
 
 class OstoslistaState {
 	items = $state<Ostos[]>([]);
 	initialized = $state(false);
 	isLoading = $state(false);
 	error = $state<string | null>(null);
-	private realtimeChannel: RealtimeChannel | null = null;
-	private channelBroken = false;
-	private hasSubscribedOnce = false;
+	private unsubscribeOstokset: (() => void) | null = null;
+	private unsubscribeReconnect: (() => void) | null = null;
 	private unsubscribeSync: (() => void) | null = null;
 	private unsubscribeResume: (() => void) | null = null;
 	private fetchPromise: Promise<void> | null = null;
@@ -65,19 +64,8 @@ class OstoslistaState {
 
 	private resyncAndEnsureSubscription() {
 		if (!connectivity.isOnline) return;
-		if (!this.realtimeChannel || this.channelBroken) {
-			this.reconnectSubscription();
-		}
+		ensureRealtime();
 		this.fetchAndSyncFromSupabase();
-	}
-
-	private reconnectSubscription() {
-		if (this.realtimeChannel) {
-			supabase.removeChannel(this.realtimeChannel);
-			this.realtimeChannel = null;
-		}
-		this.channelBroken = false;
-		this.setupSubscription();
 	}
 
 	async loadFromIDB() {
@@ -302,86 +290,68 @@ class OstoslistaState {
 	}
 
 	private setupSubscription() {
-		this.realtimeChannel = supabase
-			.channel('ostokset-changes')
-			.on(
-				'postgres_changes',
-				{
-					event: '*',
-					schema: 'public',
-					table: 'ostokset'
-				},
-				async (payload) => {
-					const pendingIds = await getPendingMutationIds('ostokset');
+		this.unsubscribeOstokset = subscribeTable('ostokset', async (payload) => {
+			const pendingIds = await getPendingMutationIds('ostokset');
 
-					switch (payload.eventType) {
-						case 'INSERT': {
-							const newItem = payload.new as any;
-							const strId = String(newItem.id);
-							if (!this.items.some((i) => i.id === strId)) {
-								const ostos: Ostos = {
-									id: strId,
-									nimi: newItem.nimi,
-									maara: newItem.maara ?? null,
-									completed: newItem.completed ?? (newItem.hinta === 1),
-									created_at: newItem.created_at
-								};
-								this.items = [ostos, ...this.items];
-								await db.ostokset.put(ostos);
-							}
-							break;
-						}
-						case 'UPDATE': {
-							const updatedItem = payload.new as any;
-							const strId = String(updatedItem.id);
-							if (pendingIds.has(strId) || pendingIds.has(updatedItem.id)) return;
-							const ostos: Ostos = {
-								id: strId,
-								nimi: updatedItem.nimi,
-								maara: updatedItem.maara ?? null,
-								completed: updatedItem.completed ?? (updatedItem.hinta === 1),
-								created_at: updatedItem.created_at
-							};
-							if (this.items.some((i) => i.id === strId)) {
-								this.items = this.items.map((i) => (i.id === strId ? ostos : i));
-							} else {
-								this.items = [ostos, ...this.items];
-							}
-							await db.ostokset.put(ostos);
-							break;
-						}
-						case 'DELETE': {
-							const oldId = String(payload.old?.id);
-							if (pendingIds.has(oldId) || pendingIds.has(payload.old?.id)) return;
-							this.items = this.items.filter((i) => i.id !== oldId);
-							await db.ostokset.delete(oldId);
-							break;
-						}
+			switch (payload.eventType) {
+				case 'INSERT': {
+					const newItem = payload.new as any;
+					const strId = String(newItem.id);
+					if (!this.items.some((i) => i.id === strId)) {
+						const ostos: Ostos = {
+							id: strId,
+							nimi: newItem.nimi,
+							maara: newItem.maara ?? null,
+							completed: newItem.completed ?? (newItem.hinta === 1),
+							created_at: newItem.created_at
+						};
+						this.items = [ostos, ...this.items];
+						await db.ostokset.put(ostos);
 					}
+					break;
 				}
-			)
-			.subscribe((status, err) => {
-				if (err) {
-					console.error('[OstoslistaState] Realtime subscription error:', err);
-				}
-				if (status === 'SUBSCRIBED') {
-					if (this.hasSubscribedOnce) {
-						// Reconnected after a drop — catch up on missed changes
-						this.fetchAndSyncFromSupabase();
+				case 'UPDATE': {
+					const updatedItem = payload.new as any;
+					const strId = String(updatedItem.id);
+					if (pendingIds.has(strId) || pendingIds.has(updatedItem.id)) return;
+					const ostos: Ostos = {
+						id: strId,
+						nimi: updatedItem.nimi,
+						maara: updatedItem.maara ?? null,
+						completed: updatedItem.completed ?? (updatedItem.hinta === 1),
+						created_at: updatedItem.created_at
+					};
+					if (this.items.some((i) => i.id === strId)) {
+						this.items = this.items.map((i) => (i.id === strId ? ostos : i));
+					} else {
+						this.items = [ostos, ...this.items];
 					}
-					this.hasSubscribedOnce = true;
-					this.channelBroken = false;
-				} else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-					console.warn('[OstoslistaState] Realtime channel state:', status);
-					this.channelBroken = true;
+					await db.ostokset.put(ostos);
+					break;
 				}
-			});
+				case 'DELETE': {
+					const oldId = String(payload.old?.id);
+					if (pendingIds.has(oldId) || pendingIds.has(payload.old?.id)) return;
+					this.items = this.items.filter((i) => i.id !== oldId);
+					await db.ostokset.delete(oldId);
+					break;
+				}
+			}
+		});
+
+		this.unsubscribeReconnect = onRealtimeReconnect(() => {
+			this.fetchAndSyncFromSupabase();
+		});
 	}
 
 	cleanup() {
-		if (this.realtimeChannel) {
-			supabase.removeChannel(this.realtimeChannel);
-			this.realtimeChannel = null;
+		if (this.unsubscribeOstokset) {
+			this.unsubscribeOstokset();
+			this.unsubscribeOstokset = null;
+		}
+		if (this.unsubscribeReconnect) {
+			this.unsubscribeReconnect();
+			this.unsubscribeReconnect = null;
 		}
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();

@@ -85,8 +85,8 @@ src/
 ### Performance & Resource Efficiency
 
 - [~] Remove unused fonts (`Commissioner-VariableFont_FLAR,VOLM,slnt,wght.ttf`, `KaushanScript-Regular.ttf`) from `src/lib/fonts/` *(done)* — convert `Gabarito` & `Pacifico` to `.woff2`.
-- [ ] Compress `static/` images (`logo1024.png` 1.26 MB, `favicon.png` 397 KB, etc.), resize `favicon.png`, and exclude `logo1024.png` from service worker precaching.
-- [ ] Merge the 3 Supabase Realtime channels (`global-tehtavat-changes`, `suoritukset-changes`, `ostokset-changes`) into a single multiplexed channel so `suoritukset` isn't subscribed twice.
+- [x] Compress `static/` images (`logo1024.png` 1.26 MB, `favicon.png` 397 KB, etc.), resize `favicon.png`, and exclude `logo1024.png` from service worker precaching.
+- [x] Merge the 3 Supabase Realtime channels (`global-tehtavat-changes`, `suoritukset-changes`, `ostokset-changes`) into a single multiplexed channel so `suoritukset` isn't subscribed twice.
 - [ ] Update store `$state` directly in `fetchAndSyncFromSupabase()` instead of calling `loadFromIDB()` to re-read/re-sort everything right after writing to IndexedDB.
 - [x] In `completions.svelte.ts`, stop calling `globalState.fetchAndSyncFromSupabase()` unconditionally before remote `UPDATE`/`DELETE` completes (and while offline).
 - [x] In `connectivity.svelte.ts`, replace the always-on `setInterval(..., 10000)` with a timer scheduled only while `pendingSync > 0`.

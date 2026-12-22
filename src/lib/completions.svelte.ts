@@ -16,14 +16,14 @@ import {
 	updatePendingInsert
 } from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { subscribeTable } from '$lib/realtime';
 
 class CompletionsState {
 	suoritukset = $state<Suoritus[]>([]);
 	initialized = $state(false);
 	isLoading = $state(false);
 	error = $state<string | null>(null);
-	private realtimeChannel: RealtimeChannel | null = null;
+	private unsubscribeSuoritukset: (() => void) | null = null;
 	private unsubscribeSync: (() => void) | null = null;
 
 	constructor() {
@@ -137,59 +137,46 @@ class CompletionsState {
 	}
 
 	private setupSubscription() {
-		this.realtimeChannel = supabase
-			.channel('suoritukset-changes')
-			.on(
-				'postgres_changes',
-				{
-					event: '*',
-					schema: 'public',
-					table: 'suoritukset'
-				},
-				async (payload) => {
-					const pendingIds = await getPendingMutationIds('suoritukset');
+		this.unsubscribeSuoritukset = subscribeTable('suoritukset', async (payload) => {
+			const pendingIds = await getPendingMutationIds('suoritukset');
 
-					switch (payload.eventType) {
-						case 'INSERT': {
-							const newItem = payload.new as Suoritus;
-							if (!this.suoritukset.some((s) => s.id === newItem.id)) {
-								this.suoritukset = [newItem, ...this.suoritukset];
-								await db.suoritukset.put(newItem);
-							}
-							break;
-						}
-						case 'UPDATE': {
-							const updatedItem = payload.new as Suoritus;
-							if (pendingIds.has(updatedItem.id)) return;
-							this.suoritukset = this.suoritukset.map((s) =>
-								s.id === updatedItem.id ? updatedItem : s
-							);
-							await db.suoritukset.put(updatedItem);
-							break;
-						}
-						case 'DELETE': {
-							const oldId = payload.old.id;
-							if (pendingIds.has(oldId)) return;
-							this.suoritukset = this.suoritukset.filter((s) => s.id !== oldId);
-							await db.suoritukset.delete(oldId);
-							break;
-						}
+			switch (payload.eventType) {
+				case 'INSERT': {
+					const newItem = payload.new as Suoritus;
+					if (!this.suoritukset.some((s) => s.id === newItem.id)) {
+						this.suoritukset = [newItem, ...this.suoritukset];
+						await db.suoritukset.put(newItem);
 					}
+					break;
 				}
-			)
-			.subscribe((status, err) => {
-				if (err) {
-					console.error('[CompletionsState] Realtime subscription error:', err);
+				case 'UPDATE': {
+					const updatedItem = payload.new as Suoritus;
+					if (pendingIds.has(updatedItem.id)) return;
+					this.suoritukset = this.suoritukset.map((s) =>
+						s.id === updatedItem.id ? updatedItem : s
+					);
+					await db.suoritukset.put(updatedItem);
+					break;
 				}
-			});
+				case 'DELETE': {
+					const oldId = payload.old.id;
+					if (pendingIds.has(oldId)) return;
+					this.suoritukset = this.suoritukset.filter((s) => s.id !== oldId);
+					await db.suoritukset.delete(oldId);
+					break;
+				}
+			}
+		});
 	}
 
 	cleanup() {
-		if (this.realtimeChannel) {
-			supabase.removeChannel(this.realtimeChannel);
+		if (this.unsubscribeSuoritukset) {
+			this.unsubscribeSuoritukset();
+			this.unsubscribeSuoritukset = null;
 		}
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();
+			this.unsubscribeSync = null;
 		}
 	}
 }

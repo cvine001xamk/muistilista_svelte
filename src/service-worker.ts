@@ -6,8 +6,9 @@
 const sw = self as unknown as ServiceWorkerGlobalScope;
 import { build, files, version } from '$service-worker';
 
+const PRECACHE_EXCLUDE = new Set(['/logo1024.png']);
 const CACHE = `muistilista-${version}`;
-const ASSETS = [...build, ...files];
+const ASSETS = [...build, ...files.filter((file) => !PRECACHE_EXCLUDE.has(file))];
 
 sw.addEventListener('install', (event) => {
 	event.waitUntil(

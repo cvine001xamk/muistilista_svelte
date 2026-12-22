@@ -24,7 +24,7 @@ import {
 } from '$lib/syncQueue';
 import { connectivity } from '$lib/connectivity.svelte';
 import { authState } from '$lib/auth.svelte';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { ensureRealtime, onRealtimeReconnect, subscribeTable } from '$lib/realtime';
 
 class GlobalState {
 	tehtavat = $state<EnrichedTehtava[]>([]);
@@ -33,9 +33,9 @@ class GlobalState {
 	/** True while the network fetch is in-flight */
 	syncing = $state(false);
 	notificationPermission = $state<NotificationPermission>('default');
-	private realtimeChannel: RealtimeChannel | null = null;
-	private channelBroken = false;
-	private hasSubscribedOnce = false;
+	private unsubscribeTehtavat: (() => void) | null = null;
+	private unsubscribeSuoritukset: (() => void) | null = null;
+	private unsubscribeReconnect: (() => void) | null = null;
 	private unsubscribeSync: (() => void) | null = null;
 	private unsubscribeResume: (() => void) | null = null;
 	private fetchPromise: Promise<void> | null = null;
@@ -75,14 +75,7 @@ class GlobalState {
 
 	private resyncAndEnsureSubscription() {
 		if (!connectivity.isOnline) return;
-		if (!this.realtimeChannel || this.channelBroken) {
-			if (this.realtimeChannel) {
-				supabase.removeChannel(this.realtimeChannel);
-				this.realtimeChannel = null;
-			}
-			this.channelBroken = false;
-			this.setupSubscription();
-		}
+		ensureRealtime();
 		this.fetchAndSyncFromSupabase();
 	}
 
@@ -420,12 +413,11 @@ class GlobalState {
 	}
 
 	// ------------------------------------------------------------------
-	// Realtime subscription
+	// Realtime subscription (via shared multiplexed channel)
 	// ------------------------------------------------------------------
 	private setupSubscription() {
-		this.realtimeChannel = supabase
-			.channel('global-tehtavat-changes')
-			.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'tehtavat' }, async (payload) => {
+		this.unsubscribeTehtavat = subscribeTable('tehtavat', async (payload) => {
+			if (payload.eventType === 'INSERT') {
 				const uusiTehtavaData = payload.new as Tehtava;
 				if (this.tehtavat.some((t) => t.id === uusiTehtavaData.id)) return;
 
@@ -437,8 +429,39 @@ class GlobalState {
 				this.tehtavat = [...this.tehtavat, enriched];
 				this.updateStateAndSort();
 				await db.tehtavat.put(uusiTehtavaData);
-			})
-			.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'suoritukset' }, async (payload) => {
+			} else if (payload.eventType === 'UPDATE') {
+				const updatedData = payload.new as Tehtava;
+				const pendingIds = await getPendingMutationIds('tehtavat');
+				if (pendingIds.has(updatedData.id)) {
+					return; // Keep local changes until flushed
+				}
+
+				const index = this.tehtavat.findIndex((t) => t.id === updatedData.id);
+				if (index !== -1) {
+					const updatedTehtavat = [...this.tehtavat];
+					const existing = updatedTehtavat[index];
+					updatedTehtavat[index] = {
+						...updatedData,
+						remainingTime: laskeJaljellaOlevaAika(updatedData, existing.edellinenSuoritus),
+						edellinenSuoritus: existing.edellinenSuoritus
+					};
+					this.tehtavat = updatedTehtavat;
+					this.updateStateAndSort();
+					await db.tehtavat.update(updatedData.id, updatedData);
+				}
+			} else if (payload.eventType === 'DELETE') {
+				const pendingIds = await getPendingMutationIds('tehtavat');
+				if (pendingIds.has(payload.old.id)) {
+					return;
+				}
+				this.tehtavat = this.tehtavat.filter((t) => t.id !== payload.old.id);
+				this.updateStateAndSort();
+				await db.tehtavat.delete(payload.old.id);
+			}
+		});
+
+		this.unsubscribeSuoritukset = subscribeTable('suoritukset', async (payload) => {
+			if (payload.eventType === 'INSERT') {
 				const uusiSuoritus = payload.new as { tehtava_id: number; suoritettu: string };
 				const index = this.tehtavat.findIndex((t) => t.id === uusiSuoritus.tehtava_id);
 
@@ -459,63 +482,28 @@ class GlobalState {
 					}
 					this.updateStateAndSort();
 				}
-			})
-			.on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'suoritukset' }, async () => {
+			} else if (payload.eventType === 'DELETE') {
 				await this.fetchAndSyncFromSupabase();
-			})
-			.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'tehtavat' }, async (payload) => {
-				const updatedData = payload.new as Tehtava;
+			}
+		});
 
-				// Check if this task has a pending local edit (conflict resolution)
-				const pendingIds = await getPendingMutationIds('tehtavat');
-				if (pendingIds.has(updatedData.id)) {
-					return; // Keep local changes until flushed
-				}
-
-				const index = this.tehtavat.findIndex((t) => t.id === updatedData.id);
-				if (index !== -1) {
-					const updatedTehtavat = [...this.tehtavat];
-					const existing = updatedTehtavat[index];
-					updatedTehtavat[index] = {
-						...updatedData,
-						remainingTime: laskeJaljellaOlevaAika(updatedData, existing.edellinenSuoritus),
-						edellinenSuoritus: existing.edellinenSuoritus
-					};
-					this.tehtavat = updatedTehtavat;
-					this.updateStateAndSort();
-					await db.tehtavat.update(updatedData.id, updatedData);
-				}
-			})
-			.on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'tehtavat' }, async (payload) => {
-				const pendingIds = await getPendingMutationIds('tehtavat');
-				if (pendingIds.has(payload.old.id)) {
-					return;
-				}
-				this.tehtavat = this.tehtavat.filter((t) => t.id !== payload.old.id);
-				this.updateStateAndSort();
-				await db.tehtavat.delete(payload.old.id);
-			})
-			.subscribe((status, err) => {
-				if (err) {
-					console.error('[GlobalState] Realtime subscription error:', err);
-				}
-				if (status === 'SUBSCRIBED') {
-					if (this.hasSubscribedOnce) {
-						this.fetchAndSyncFromSupabase();
-					}
-					this.hasSubscribedOnce = true;
-					this.channelBroken = false;
-				} else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-					console.warn('[GlobalState] Realtime channel state:', status);
-					this.channelBroken = true;
-				}
-			});
+		this.unsubscribeReconnect = onRealtimeReconnect(() => {
+			this.fetchAndSyncFromSupabase();
+		});
 	}
 
 	cleanup() {
-		if (this.realtimeChannel) {
-			supabase.removeChannel(this.realtimeChannel);
-			this.realtimeChannel = null;
+		if (this.unsubscribeTehtavat) {
+			this.unsubscribeTehtavat();
+			this.unsubscribeTehtavat = null;
+		}
+		if (this.unsubscribeSuoritukset) {
+			this.unsubscribeSuoritukset();
+			this.unsubscribeSuoritukset = null;
+		}
+		if (this.unsubscribeReconnect) {
+			this.unsubscribeReconnect();
+			this.unsubscribeReconnect = null;
 		}
 		if (this.unsubscribeSync) {
 			this.unsubscribeSync();
