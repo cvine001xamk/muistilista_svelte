@@ -8,6 +8,18 @@
 	import { globalState } from '$lib/state.svelte';
 
 	let searchTerm = $state<string>('');
+	let prefersReducedMotion = $state(false);
+
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+		prefersReducedMotion = mq.matches;
+		const onChange = (e: MediaQueryListEvent) => {
+			prefersReducedMotion = e.matches;
+		};
+		mq.addEventListener('change', onChange);
+		return () => mq.removeEventListener('change', onChange);
+	});
 
 	const isLoading = $derived(!globalState.initialized && globalState.tehtavat.length === 0);
 
@@ -85,7 +97,7 @@
 	{:else}
 		<div class="w-full max-w-md">
 			{#each filteredTehtavat as tehtava (tehtava.id)}
-				<div animate:flip={{ duration: 250 }}>
+				<div animate:flip={{ duration: prefersReducedMotion ? 0 : 250 }}>
 					<Tehtavarivi {tehtava} />
 				</div>
 			{/each}

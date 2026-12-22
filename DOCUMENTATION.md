@@ -96,8 +96,8 @@ src/
 
 ### Accessibility & Web Platform Polish
 
-- [ ] `SuoritusDialog.svelte`: treat `YYYY-MM-DD` as a plain calendar date instead of round-tripping through UTC `Date.toISOString()` to avoid timezone day shifts.
-- [ ] `Tehtavarivi.svelte`: switch swipe gesture from Touch Events to Pointer Events with `setPointerCapture`; add clear `aria-label`/hint for non-swipe users; honor `prefers-reduced-motion` on card transitions and `animate:flip`.
+- [x] `SuoritusDialog.svelte`: treat `YYYY-MM-DD` as a plain calendar date instead of round-tripping through UTC `Date.toISOString()` to avoid timezone day shifts.
+- [x] `Tehtavarivi.svelte`: switch swipe gesture from Touch Events to Pointer Events with `setPointerCapture`; add clear `aria-label`/hint for non-swipe users; honor `prefers-reduced-motion` on card transitions and `animate:flip`.
 - [ ] `Navigaatio.svelte`: use `<nav aria-label="...">` for both desktop and mobile navs, add `aria-current="page"` on active links, and use `motion-safe:animate-pulse` on the bell icon.
 - [ ] `ConnectivityBanner.svelte`: use `<div role="status" aria-live="polite">` when offline (instead of a disabled `<button>`), and add `aria-hidden="true"` to decorative icons/dots.
 - [ ] `TaskSkeleton.svelte` & `Tehtavat.svelte`: add `aria-hidden="true"` on skeleton cards, `aria-busy="true"` on the loading container, and `motion-safe:animate-pulse`.

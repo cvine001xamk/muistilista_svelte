@@ -52,11 +52,12 @@
 		}
 	});
 
-	// --- Swipe-to-complete logic ---
+	// --- Swipe-to-complete logic (Pointer Events) ---
 	let offsetX = $state(0);
 	let isDragging = $state(false);
 	let isCompleting = $state(false);
 
+	let activePointerId: number | null = null;
 	let startX = 0;
 	let startY = 0;
 	let gestureLocked: 'horizontal' | 'vertical' | null = null;
@@ -64,31 +65,41 @@
 
 	const SWIPE_THRESHOLD = 90;
 
-	function handleTouchStart(e: TouchEvent) {
-		if (isCompleting) return;
-		const touch = e.touches[0];
-		startX = touch.clientX;
-		startY = touch.clientY;
+	const cardAriaLabel = $derived(
+		`${tehtava.nimi}. Edellinen: ${edellinenSuoritusText}. Aikaa jäljellä: ${aikaJaljellaText}. Suoritusväli: ${tehtava.suoritusvali} päivää. Avaa toiminnot tai pyyhkäise oikealle suorittaaksesi.`
+	);
+
+	function handlePointerDown(e: PointerEvent) {
+		if (isCompleting || e.button !== 0 || activePointerId !== null) return;
+		activePointerId = e.pointerId;
+		startX = e.clientX;
+		startY = e.clientY;
 		gestureLocked = null;
 		hasMoved = false;
 		isDragging = true;
 	}
 
-	function handleTouchMove(e: TouchEvent) {
-		if (!isDragging || isCompleting) return;
-		const touch = e.touches[0];
-		const dx = touch.clientX - startX;
-		const dy = touch.clientY - startY;
+	function handlePointerMove(e: PointerEvent) {
+		if (!isDragging || isCompleting || e.pointerId !== activePointerId) return;
+		const dx = e.clientX - startX;
+		const dy = e.clientY - startY;
 
 		// Lock gesture direction early
 		if (!gestureLocked) {
 			if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 6) {
 				gestureLocked = 'vertical';
 				isDragging = false;
+				activePointerId = null;
 				offsetX = 0;
 				return;
 			} else if (dx > 6) {
 				gestureLocked = 'horizontal';
+				const el = e.currentTarget as HTMLElement;
+				if (!el.hasPointerCapture(e.pointerId)) {
+					try {
+						el.setPointerCapture(e.pointerId);
+					} catch {}
+				}
 			}
 		}
 
@@ -103,7 +114,16 @@
 		}
 	}
 
-	async function handleTouchEnd() {
+	async function handlePointerUp(e: PointerEvent) {
+		if (e.pointerId !== activePointerId) return;
+		const el = e.currentTarget as HTMLElement;
+		if (el.hasPointerCapture(e.pointerId)) {
+			try {
+				el.releasePointerCapture(e.pointerId);
+			} catch {}
+		}
+		activePointerId = null;
+
 		if (!isDragging && !hasMoved) return;
 		isDragging = false;
 
@@ -146,10 +166,11 @@
 	}
 
 	function handleClick(e: MouseEvent) {
-		// Only open dialog if user tapped without swiping
+		// Only open dialog if user activated without swiping
 		if (hasMoved || offsetX > 5) {
 			e.preventDefault();
 			e.stopPropagation();
+			hasMoved = false;
 			return;
 		}
 		dialogOpen = true;
@@ -159,12 +180,13 @@
 <div class="swipe-container relative mb-2 w-full select-none overflow-hidden rounded-2xl">
 	<!-- Green background revealed on swipe right -->
 	<div
-		class="absolute inset-0 flex items-center justify-start rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 px-5 text-white transition-opacity duration-150"
+		aria-hidden="true"
+		class="swipe-bg absolute inset-0 flex items-center justify-start rounded-2xl bg-gradient-to-r from-emerald-600 to-green-500 px-5 text-white transition-opacity duration-150"
 		style="opacity: {Math.min(1, offsetX / (SWIPE_THRESHOLD * 0.75))};"
 	>
 		<div class="flex items-center gap-2 text-base font-bold tracking-wide">
 			<svg
-				class="size-6 transition-transform duration-150"
+				class="swipe-icon size-6 transition-transform duration-150"
 				style="transform: scale({offsetX >= SWIPE_THRESHOLD ? 1.25 : 1});"
 				fill="none"
 				stroke="currentColor"
@@ -180,15 +202,16 @@
 	<!-- Main front task card -->
 	<button
 		type="button"
+		aria-label={cardAriaLabel}
 		onclick={handleClick}
-		ontouchstart={handleTouchStart}
-		ontouchmove={handleTouchMove}
-		ontouchend={handleTouchEnd}
-		ontouchcancel={handleTouchEnd}
-		class="task-card w-full rounded-2xl {bgColor} p-3 text-left shadow-lg active:scale-[0.99]"
-		style="transform: translateX({offsetX}px); transition: {isDragging
-			? 'none'
-			: 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)'};"
+		onpointerdown={handlePointerDown}
+		onpointermove={handlePointerMove}
+		onpointerup={handlePointerUp}
+		onpointercancel={handlePointerUp}
+		class="task-card w-full rounded-2xl {bgColor} p-3 text-left shadow-lg active:scale-[0.99] {isDragging
+			? 'is-dragging'
+			: ''}"
+		style="transform: translateX({offsetX}px);"
 	>
 		<div class="flex flex-col gap-1">
 			<div class="flex flex-row items-start justify-between">
@@ -236,6 +259,19 @@
 		position: relative;
 		overflow: hidden;
 		touch-action: pan-y;
+		transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+
+	.task-card.is-dragging {
+		transition: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.task-card,
+		.swipe-bg,
+		.swipe-icon {
+			transition: none !important;
+		}
 	}
 
 	.task-card::before {

@@ -10,12 +10,20 @@
 	const confirmPoista = new ConfirmAction();
 	let isBusy = $state(false);
 
+	function toCalendarDate(value: string): string {
+		if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+		const date = new Date(value);
+		if (Number.isNaN(date.getTime())) return '';
+		const year = date.getFullYear();
+		const month = String(date.getMonth() + 1).padStart(2, '0');
+		const day = String(date.getDate()).padStart(2, '0');
+		return `${year}-${month}-${day}`;
+	}
+
 	// Initialize date when dialog opens or suoritus changes
 	$effect(() => {
 		if (suoritus) {
-			const date = new Date(suoritus.suoritettu);
-			const offset = date.getTimezoneOffset() * 60000;
-			updatedDate = new Date(date.getTime() - offset).toISOString().slice(0, 10);
+			updatedDate = toCalendarDate(suoritus.suoritettu);
 		}
 	});
 
@@ -27,7 +35,7 @@
 		if (!suoritus || !updatedDate || isBusy) return;
 		isBusy = true;
 
-		await completionsState.updateSuoritus(suoritus, new Date(updatedDate).toISOString());
+		await completionsState.updateSuoritus(suoritus, updatedDate);
 
 		isBusy = false;
 		open = false;
