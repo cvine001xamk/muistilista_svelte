@@ -148,6 +148,25 @@ export async function removePendingInsert(
 	lastAttemptMap.delete(target.id);
 	return true;
 }
+
+/**
+ * Remove a queued DELETE (identified by recordId) if the user undid a deletion before it synced.
+ * Returns true if a matching non-in-flight queued DELETE was found and removed.
+ */
+export async function removePendingDelete(
+	table: SyncTable,
+	recordId: number | string
+): Promise<boolean> {
+	const entries = await db.syncQueue.where('recordId').equals(recordId).toArray();
+	const target = entries.find(
+		(e) => e.table === table && e.operation === 'DELETE' && e.id != null && e.id !== inFlightEntryId
+	);
+	if (!target || target.id == null) return false;
+
+	await db.syncQueue.delete(target.id);
+	lastAttemptMap.delete(target.id);
+	return true;
+}
 // ----------------------------------------------------------------
 // Conflict detection: get IDs of records with pending mutations
 // ----------------------------------------------------------------

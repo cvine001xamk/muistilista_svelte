@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { completionsState } from '$lib/completions.svelte';
 	import { ConfirmAction } from '$lib/confirmAction.svelte';
+	import { parseLocalDate } from '$lib';
 	import ModalDialog from './ModalDialog.svelte';
 
 	let { suoritus, open = $bindable(false) }: { suoritus: Suoritus | null; open?: boolean } =
@@ -12,7 +13,7 @@
 
 	function toCalendarDate(value: string): string {
 		if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-		const date = new Date(value);
+		const date = parseLocalDate(value);
 		if (Number.isNaN(date.getTime())) return '';
 		const year = date.getFullYear();
 		const month = String(date.getMonth() + 1).padStart(2, '0');

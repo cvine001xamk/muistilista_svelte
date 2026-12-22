@@ -7,6 +7,7 @@
 
 import { supabase } from '$lib/supabase';
 import { db } from '$lib/db';
+import { parseLocalDate } from '$lib';
 import {
 	enqueueMutation,
 	getPendingMutationIds,
@@ -47,8 +48,8 @@ class CompletionsState {
 	private sortCompletions(items: Suoritus[]): Suoritus[] {
 		return items
 			.toSorted((a, b) => {
-				const timeA = new Date(a.suoritettu).getTime();
-				const timeB = new Date(b.suoritettu).getTime();
+				const timeA = parseLocalDate(a.suoritettu).getTime();
+				const timeB = parseLocalDate(b.suoritettu).getTime();
 				const validA = Number.isNaN(timeA) ? 0 : timeA;
 				const validB = Number.isNaN(timeB) ? 0 : timeB;
 				if (validA !== validB) return validB - validA;

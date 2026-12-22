@@ -12,7 +12,7 @@
  */
 
 import { supabase } from '$lib/supabase';
-import { laskeJaljellaOlevaAika } from '$lib';
+import { laskeJaljellaOlevaAika, parseLocalDate } from '$lib';
 import { db } from '$lib/db';
 import {
 	createTempId,
@@ -21,6 +21,7 @@ import {
 	getReconciledTempId,
 	isTempId,
 	onSyncComplete,
+	removePendingDelete,
 	removePendingInsert,
 	updatePendingInsert
 } from '$lib/syncQueue';
@@ -288,6 +289,36 @@ class GlobalState {
 		return { error: null, suoritusId: tempSuoritusId, previousEdellinenSuoritus };
 	}
 
+	private async restoreDeletedTask(tehtava: Tehtava): Promise<Tehtava> {
+		const targetId = isTempId(tehtava.id)
+			? (getReconciledTempId('tehtavat', tehtava.id) ?? tehtava.id)
+			: tehtava.id;
+
+		const cancelledDelete = await removePendingDelete('tehtavat', targetId);
+		if (cancelledDelete) {
+			await db.tehtavat.put(tehtava);
+			return tehtava;
+		}
+
+		// Re-insert without sending a server/temp id to avoid 22P02 or 23505 conflicts
+		const restoreId = isTempId(tehtava.id) ? tehtava.id : createTempId();
+		const restored: Tehtava = { ...tehtava, id: restoreId };
+		await db.tehtavat.put(restored);
+
+		await enqueueMutation(
+			'tehtavat',
+			'INSERT',
+			{
+				nimi: tehtava.nimi,
+				suoritusvali: tehtava.suoritusvali,
+				kertasuoritus: tehtava.kertasuoritus
+			},
+			undefined,
+			restoreId
+		);
+		return restored;
+	}
+
 	/** Undo a task completion */
 	async undoSuorita(
 		tehtava: Tehtava,
@@ -295,21 +326,13 @@ class GlobalState {
 		previousEdellinenSuoritus: string | null
 	): Promise<void> {
 		if (tehtava.kertasuoritus) {
+			const restored = await this.restoreDeletedTask(tehtava);
 			const enriched: EnrichedTehtava = {
-				...tehtava,
-				remainingTime: laskeJaljellaOlevaAika(tehtava, previousEdellinenSuoritus),
+				...restored,
+				remainingTime: laskeJaljellaOlevaAika(restored, previousEdellinenSuoritus),
 				edellinenSuoritus: previousEdellinenSuoritus
 			};
 			this.tehtavat = [...this.tehtavat, enriched];
-			await db.tehtavat.put(tehtava);
-
-			const insertData = {
-				id: tehtava.id,
-				nimi: tehtava.nimi,
-				suoritusvali: tehtava.suoritusvali,
-				kertasuoritus: tehtava.kertasuoritus
-			};
-			await enqueueMutation('tehtavat', 'INSERT', insertData);
 		} else {
 			this.tehtavat = this.tehtavat.map((t) =>
 				t.id === tehtava.id
@@ -330,7 +353,11 @@ class GlobalState {
 			const reconciledId = getReconciledTempId('suoritukset', suoritusId);
 			const targetId = reconciledId ?? suoritusId;
 			if (reconciledId) {
-				await db.suoritukset.delete(Number(reconciledId));
+				await db.suoritukset.delete(reconciledId);
+				const numericId = Number(reconciledId);
+				if (Number.isFinite(numericId) && String(numericId) === reconciledId) {
+					await db.suoritukset.delete(numericId);
+				}
 			}
 			await enqueueMutation('suoritukset', 'DELETE', undefined, targetId);
 		}
@@ -389,18 +416,13 @@ class GlobalState {
 
 	/** Undo a task deletion */
 	async undoDelete(tehtava: EnrichedTehtava): Promise<void> {
-		this.tehtavat = [...this.tehtavat, tehtava];
-		this.updateStateAndSort();
-		await db.tehtavat.put(tehtava);
-
-		const insertData = {
-			id: tehtava.id,
-			nimi: tehtava.nimi,
-			suoritusvali: tehtava.suoritusvali,
-			kertasuoritus: tehtava.kertasuoritus
+		const restored = await this.restoreDeletedTask(tehtava);
+		const enriched: EnrichedTehtava = {
+			...tehtava,
+			...restored
 		};
-
-		await enqueueMutation('tehtavat', 'INSERT', insertData);
+		this.tehtavat = [...this.tehtavat, enriched];
+		this.updateStateAndSort();
 		await connectivity.refreshPendingCount();
 	}
 
@@ -495,9 +517,9 @@ class GlobalState {
 						this.updateStateAndSort();
 					} else {
 						const existingTime = tehtava.edellinenSuoritus
-							? new Date(tehtava.edellinenSuoritus).getTime()
+							? parseLocalDate(tehtava.edellinenSuoritus).getTime()
 							: -Infinity;
-						const incomingTime = new Date(uusiSuoritus.suoritettu).getTime();
+						const incomingTime = parseLocalDate(uusiSuoritus.suoritettu).getTime();
 
 						if (!Number.isNaN(incomingTime) && incomingTime >= existingTime) {
 							const updatedTehtavat = [...this.tehtavat];
