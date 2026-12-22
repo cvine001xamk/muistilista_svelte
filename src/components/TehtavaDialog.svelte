@@ -60,7 +60,7 @@
 		});
 	}
 
-	async function poista(id: number): Promise<void> {
+	async function poista(id: number | string): Promise<void> {
 		if (!confirmPoista.trigger() || isBusy) return;
 		isBusy = true;
 

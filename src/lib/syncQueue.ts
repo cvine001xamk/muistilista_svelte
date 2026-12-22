@@ -11,6 +11,15 @@ import { supabase } from './supabase';
 const MAX_ATTEMPTS = 100;
 const lastAttemptMap = new Map<number, number>();
 const reconciledTempIds = new Map<string, string>();
+let tempSeq = 0;
+
+export function createTempId(): string {
+	return `temp_${Date.now()}_${++tempSeq}`;
+}
+
+export function isTempId(id: unknown): boolean {
+	return typeof id === 'string' && id.startsWith('temp_');
+}
 
 export function getReconciledTempId(table: SyncTable, tempId: number | string): string | null {
 	return reconciledTempIds.get(`${table}:${tempId}`) ?? null;
@@ -258,10 +267,10 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 				const inserted = data[0];
 				recordReconciledTempId(entry.table, entry.tempId, String(inserted.id));
 				if (entry.table === 'tehtavat') {
-					await db.tehtavat.delete(entry.tempId as number);
+					await db.tehtavat.delete(entry.tempId);
 					await db.tehtavat.put(inserted as Tehtava);
 				} else if (entry.table === 'suoritukset') {
-					await db.suoritukset.delete(entry.tempId as number);
+					await db.suoritukset.delete(entry.tempId);
 					await db.suoritukset.put(inserted as Suoritus);
 				} else if (entry.table === 'ostokset') {
 					await db.ostokset.delete(String(entry.tempId));
@@ -277,7 +286,7 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 			}
 		} else if (entry.operation === 'UPDATE') {
 			// Skip invalid temp ID updates
-			if (typeof entry.recordId === 'string' && entry.recordId.startsWith('temp_')) {
+			if (entry.recordId == null || isTempId(entry.recordId)) {
 				return true;
 			}
 
@@ -294,15 +303,15 @@ async function replayEntry(entry: SyncQueueEntry): Promise<boolean> {
 			const result = await supabase
 				.from(entry.table)
 				.update(payload as any)
-				.eq('id', entry.recordId as string);
+				.eq('id', entry.recordId);
 			error = result.error;
 		} else if (entry.operation === 'DELETE') {
 			// Skip invalid temp ID deletes
-			if (typeof entry.recordId === 'string' && entry.recordId.startsWith('temp_')) {
+			if (entry.recordId == null || isTempId(entry.recordId)) {
 				return true;
 			}
 
-			const result = await supabase.from(entry.table).delete().eq('id', entry.recordId as string);
+			const result = await supabase.from(entry.table).delete().eq('id', entry.recordId);
 			error = result.error;
 		}
 

@@ -15,9 +15,11 @@ import { supabase } from '$lib/supabase';
 import { laskeJaljellaOlevaAika } from '$lib';
 import { db } from '$lib/db';
 import {
+	createTempId,
 	enqueueMutation,
 	getPendingMutationIds,
 	getReconciledTempId,
+	isTempId,
 	onSyncComplete,
 	removePendingInsert,
 	updatePendingInsert
@@ -120,14 +122,20 @@ class GlobalState {
 				// 1. Do NOT touch records with pending mutations (local changes have precedence)
 				// 2. Insert or update server tasks that have no pending local edits
 				// 3. Remove local tasks that are missing on the server unless they are pending creation
-				const serverIds = new Set<number>();
+				const serverIds = new Set<number | string>();
+				const mergedTasks: Tehtava[] = [];
 
 				await db.transaction('rw', db.tehtavat, async () => {
+					const currentLocal = await db.tehtavat.toArray();
+					const localById = new Map<number | string, Tehtava>(currentLocal.map((t) => [t.id, t]));
+
 					for (const serverTask of serverTasks) {
 						serverIds.add(serverTask.id);
 
 						// If user edited this task offline and it hasn't synced yet, preserve local version
 						if (pendingIds.has(serverTask.id)) {
+							const localVersion = localById.get(serverTask.id);
+							if (localVersion) mergedTasks.push(localVersion);
 							continue;
 						}
 
@@ -141,20 +149,24 @@ class GlobalState {
 						};
 
 						await db.tehtavat.put(record);
+						mergedTasks.push(record);
 					}
 
 					// Check existing local records
-					const currentLocal = await db.tehtavat.toArray();
 					for (const localTask of currentLocal) {
-						// If missing on server, only delete if not pending local creation or pending update
-						if (!serverIds.has(localTask.id) && !pendingIds.has(localTask.id)) {
+						if (serverIds.has(localTask.id)) continue;
+						// Keep pending local creations/updates; remove stale server deletions
+						if (isTempId(localTask.id) || pendingIds.has(localTask.id)) {
+							mergedTasks.push(localTask);
+						} else {
 							await db.tehtavat.delete(localTask.id);
 						}
 					}
 				});
 
-				// Reload fresh merged state from IndexedDB
-				await this.loadFromIDB();
+				// Update $state directly instead of re-reading IndexedDB via loadFromIDB()
+				this.tehtavat = this.enrichTehtavat(mergedTasks);
+				this.updateStateAndSort();
 			} catch (err) {
 				console.error('[GlobalState] Unexpected error during sync:', err);
 			} finally {
@@ -184,7 +196,7 @@ class GlobalState {
 
 	/** Add a new task */
 	async addTehtava(data: { nimi: string; suoritusvali: number; kertasuoritus: boolean }) {
-		const tempId = Date.now(); // Temporary local ID
+		const tempId = createTempId(); // Temporary local ID
 		const newTehtava: Tehtava = {
 			id: tempId,
 			created_at: new Date().toISOString(),
@@ -212,7 +224,7 @@ class GlobalState {
 	/** Mark a task as completed (suorita) */
 	async suoritaTehtava(
 		tehtava: Tehtava
-	): Promise<{ error: unknown; suoritusId?: number; previousEdellinenSuoritus?: string | null }> {
+	): Promise<{ error: unknown; suoritusId?: number | string; previousEdellinenSuoritus?: string | null }> {
 		const now = new Date().toISOString();
 		const currentEnriched = this.tehtavat.find((t) => t.id === tehtava.id);
 		const previousEdellinenSuoritus = currentEnriched?.edellinenSuoritus ?? null;
@@ -243,7 +255,7 @@ class GlobalState {
 		this.updateStateAndSort();
 
 		// 2. Persist suoritus to IDB (temp local ID)
-		const tempSuoritusId = Date.now();
+		const tempSuoritusId = createTempId();
 		await db.suoritukset.put({ id: tempSuoritusId, ...suoritusData } as Suoritus);
 
 		if (tehtava.kertasuoritus) {
@@ -269,7 +281,7 @@ class GlobalState {
 	/** Undo a task completion */
 	async undoSuorita(
 		tehtava: Tehtava,
-		suoritusId: number,
+		suoritusId: number | string,
 		previousEdellinenSuoritus: string | null
 	): Promise<void> {
 		if (tehtava.kertasuoritus) {
@@ -317,7 +329,7 @@ class GlobalState {
 
 	/** Update a task's fields */
 	async updateTehtava(
-		id: number,
+		id: number | string,
 		updates: Partial<{ nimi: string; suoritusvali: number; kertasuoritus: boolean }>
 	): Promise<{ error: unknown }> {
 		// 1. Optimistic: update UI
@@ -346,7 +358,7 @@ class GlobalState {
 	}
 
 	/** Delete a task */
-	async deleteTehtava(id: number): Promise<{ error: unknown; deletedTask?: EnrichedTehtava }> {
+	async deleteTehtava(id: number | string): Promise<{ error: unknown; deletedTask?: EnrichedTehtava }> {
 		// 1. Optimistic: remove from UI
 		const backup = this.tehtavat.find((t) => t.id === id);
 		this.tehtavat = this.tehtavat.filter((t) => t.id !== id);
@@ -407,8 +419,7 @@ class GlobalState {
 
 	private updateStateAndSort() {
 		this.tasksWithLessThanOneDay = this.tehtavat.filter((t) => t.remainingTime < 1).length;
-		this.tehtavat.sort((a, b) => a.remainingTime - b.remainingTime);
-		this.tehtavat = [...this.tehtavat]; // Trigger reactivity
+		this.tehtavat = this.tehtavat.toSorted((a, b) => a.remainingTime - b.remainingTime);
 		this.updateBadge(this.tasksWithLessThanOneDay);
 	}
 

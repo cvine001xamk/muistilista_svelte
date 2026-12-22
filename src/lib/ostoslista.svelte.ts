@@ -8,9 +8,11 @@
 import { supabase } from '$lib/supabase';
 import { db } from '$lib/db';
 import {
+	createTempId,
 	enqueueMutation,
 	getPendingMutationIds,
 	getReconciledTempId,
+	isTempId,
 	onSyncComplete,
 	removePendingInsert,
 	updatePendingInsert
@@ -28,7 +30,6 @@ class OstoslistaState {
 	private unsubscribeSync: (() => void) | null = null;
 	private unsubscribeResume: (() => void) | null = null;
 	private fetchPromise: Promise<void> | null = null;
-	private tempSeq = 0;
 
 	constructor() {
 		this.unsubscribeSync = onSyncComplete(() => {
@@ -68,6 +69,17 @@ class OstoslistaState {
 		this.fetchAndSyncFromSupabase();
 	}
 
+	private sortItems(items: Ostos[]): Ostos[] {
+		return items.toSorted((a, b) => {
+			const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
+			const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
+			if (dateA !== dateB) return dateB - dateA;
+			const idA = parseInt(String(a.id).replace('temp_', ''), 10) || 0;
+			const idB = parseInt(String(b.id).replace('temp_', ''), 10) || 0;
+			return idB - idA;
+		});
+	}
+
 	async loadFromIDB() {
 		try {
 			const cached = await db.ostokset.toArray();
@@ -77,14 +89,7 @@ class OstoslistaState {
 					id: String(item.id),
 					completed: Boolean(item.completed)
 				}));
-				this.items = normalized.sort((a, b) => {
-					const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
-					const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
-					if (dateA !== dateB) return dateB - dateA;
-					const idA = parseInt(String(a.id).replace('temp_', ''), 10) || 0;
-					const idB = parseInt(String(b.id).replace('temp_', ''), 10) || 0;
-					return idB - idA;
-				});
+				this.items = this.sortItems(normalized);
 			} else {
 				this.items = [];
 			}
@@ -114,12 +119,23 @@ class OstoslistaState {
 
 				const pendingIds = await getPendingMutationIds('ostokset');
 				const serverIds = new Set<string>();
+				const mergedItems: Ostos[] = [];
 
 				await db.transaction('rw', db.ostokset, async () => {
+					const currentLocal = await db.ostokset.toArray();
+					const localById = new Map<string, Ostos>(
+						currentLocal.map((item) => [
+							String(item.id),
+							{ ...item, id: String(item.id), completed: Boolean(item.completed) }
+						])
+					);
+
 					for (const serverItem of data) {
 						const strId = String(serverItem.id);
 						serverIds.add(strId);
 						if (pendingIds.has(strId) || pendingIds.has(serverItem.id)) {
+							const localVersion = localById.get(strId);
+							if (localVersion) mergedItems.push(localVersion);
 							continue; // Preserve local uncommitted edits
 						}
 						const ostosItem: Ostos = {
@@ -130,24 +146,28 @@ class OstoslistaState {
 							created_at: serverItem.created_at
 						};
 						await db.ostokset.put(ostosItem);
+						mergedItems.push(ostosItem);
 					}
 
 					// Clean up deleted items from local store (ignore pending temp items)
-					const currentLocal = await db.ostokset.toArray();
 					for (const localItem of currentLocal) {
 						const localStrId = String(localItem.id);
-						if (localStrId.startsWith('temp_')) continue;
+						if (serverIds.has(localStrId)) continue;
 						if (
-							!serverIds.has(localStrId) &&
-							!pendingIds.has(localItem.id) &&
-							!pendingIds.has(localStrId)
+							isTempId(localStrId) ||
+							pendingIds.has(localItem.id) ||
+							pendingIds.has(localStrId)
 						) {
+							const normalized = localById.get(localStrId);
+							if (normalized) mergedItems.push(normalized);
+						} else {
 							await db.ostokset.delete(localItem.id);
 						}
 					}
 				});
 
-				await this.loadFromIDB();
+				// Update $state directly instead of re-reading IndexedDB via loadFromIDB()
+				this.items = this.sortItems(mergedItems);
 			} catch (err) {
 				console.error('[OstoslistaState] Unexpected fetch error:', err);
 			} finally {
@@ -160,7 +180,7 @@ class OstoslistaState {
 	}
 
 	async addItem(nimi: string, maara?: string): Promise<{ error: unknown }> {
-		const tempId = `temp_${Date.now()}_${++this.tempSeq}`;
+		const tempId = createTempId();
 		const now = new Date().toISOString();
 		const trimmedMaara = maara?.trim() || null;
 		const newItem: Ostos = {
@@ -187,7 +207,7 @@ class OstoslistaState {
 
 	private async syncUpdate(item: Ostos, payload: Record<string, unknown>): Promise<void> {
 		let targetId = String(item.id);
-		if (targetId.startsWith('temp_')) {
+		if (isTempId(targetId)) {
 			const updatedInQueue = await updatePendingInsert('ostokset', targetId, payload);
 			if (updatedInQueue) {
 				await connectivity.refreshPendingCount();
@@ -219,7 +239,7 @@ class OstoslistaState {
 		for (const item of completedItems) {
 			await db.ostokset.delete(item.id);
 			let targetId = String(item.id);
-			if (targetId.startsWith('temp_')) {
+			if (isTempId(targetId)) {
 				const removed = await removePendingInsert('ostokset', targetId);
 				if (removed) continue;
 				const reconciledId = getReconciledTempId('ostokset', targetId);
@@ -271,7 +291,7 @@ class OstoslistaState {
 		await db.ostokset.delete(id);
 
 		let targetId = String(id);
-		if (targetId.startsWith('temp_')) {
+		if (isTempId(targetId)) {
 			const removed = await removePendingInsert('ostokset', targetId);
 			if (removed) {
 				await connectivity.refreshPendingCount();

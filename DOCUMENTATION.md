@@ -75,7 +75,7 @@ src/
 - [x] Replace single `date-fns` usage (`formatDistanceToNow` in `Tehtavarivi.svelte`) with a small native Finnish helper, then remove `date-fns`.
 - [x] Remove unused helpers `haeTehtavat` and `haeSuoritukset` from `src/lib/index.ts`.
 - [x] Remove dead SSR `load` files (`src/routes/+page.ts`, `ostoslista/+page.ts`, `suoritukset/+page.ts`) and unused `data` / `initialTehtavat` fallbacks.
-- [ ] Unify `tempId` format across `tehtavat` (currently `Date.now()` numbers) and `ostokset` (`temp_*` strings).
+- [x] Unify `tempId` format across `tehtavat` (currently `Date.now()` numbers) and `ostokset` (`temp_*` strings).
 - [x] Route `state.svelte.ts` and `completions.svelte.ts` writes through the same queue-first `enqueueMutation()` + `connectivity.refreshPendingCount()` pattern as `ostoslista.svelte.ts` (removes duplicated online/offline branches).
 - [x] Extract shared dialog logic/CSS (`isOutside`, pointer handlers, `confirmPoista` timeout, `<dialog>` styles) from `TehtavaDialog.svelte` and `SuoritusDialog.svelte`, and replace `writable(false)` stores with `$bindable(false)`.
 - [~] Deduplicate the user pill, sign-out button, and notification bell markup in `Navigaatio.svelte` *(pending)* — `.neon` defined once in `app.css` *(done)*.
@@ -87,10 +87,10 @@ src/
 - [~] Remove unused fonts (`Commissioner-VariableFont_FLAR,VOLM,slnt,wght.ttf`, `KaushanScript-Regular.ttf`) from `src/lib/fonts/` *(done)* — convert `Gabarito` & `Pacifico` to `.woff2`.
 - [x] Compress `static/` images (`logo1024.png` 1.26 MB, `favicon.png` 397 KB, etc.), resize `favicon.png`, and exclude `logo1024.png` from service worker precaching.
 - [x] Merge the 3 Supabase Realtime channels (`global-tehtavat-changes`, `suoritukset-changes`, `ostokset-changes`) into a single multiplexed channel so `suoritukset` isn't subscribed twice.
-- [ ] Update store `$state` directly in `fetchAndSyncFromSupabase()` instead of calling `loadFromIDB()` to re-read/re-sort everything right after writing to IndexedDB.
+- [x] Update store `$state` directly in `fetchAndSyncFromSupabase()` instead of calling `loadFromIDB()` to re-read/re-sort everything right after writing to IndexedDB.
 - [x] In `completions.svelte.ts`, stop calling `globalState.fetchAndSyncFromSupabase()` unconditionally before remote `UPDATE`/`DELETE` completes (and while offline).
 - [x] In `connectivity.svelte.ts`, replace the always-on `setInterval(..., 10000)` with a timer scheduled only while `pendingSync > 0`.
-- [ ] In `GlobalState.updateStateAndSort()`, use `.toSorted()` instead of mutating in place + `[...this.tehtavat]`.
+- [x] In `GlobalState.updateStateAndSort()`, use `.toSorted()` instead of mutating in place + `[...this.tehtavat]`.
 - [x] Remove stacked `backdrop-filter` blur layers from scrollable list items (`Tehtavarivi.svelte` and `ostoslista/+page.svelte`).
 - [x] Replace the two infinite `filter: drop-shadow(...)` animations on `.neon` with a static `text-shadow` or single `opacity`-only animation (wrapped in `prefers-reduced-motion: no-preference`).
 

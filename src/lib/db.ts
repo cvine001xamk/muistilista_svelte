@@ -37,8 +37,8 @@ export interface SyncQueueEntry {
 // Dexie DB class
 // ----------------------------------------------------------------
 class MuistilistaDB extends Dexie {
-	tehtavat!: Table<Tehtava, number>;
-	suoritukset!: Table<Suoritus, number>;
+	tehtavat!: Table<Tehtava, number | string>;
+	suoritukset!: Table<Suoritus, number | string>;
 	ostokset!: Table<Ostos, string>;
 	syncQueue!: Table<SyncQueueEntry, number>;
 

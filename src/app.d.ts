@@ -10,7 +10,7 @@ declare global {
 	}
 
 	interface Tehtava {
-		id: number;
+		id: number | string;
 		nimi: string;
 		suoritusvali: number;
 		kertasuoritus: boolean;
@@ -20,9 +20,9 @@ declare global {
 	}
 
 	interface Suoritus {
-		id: number;
+		id: number | string;
 		suoritettu: string;
-		tehtava_id: number;
+		tehtava_id: number | string;
 		suorittaja?: string | null;
 		tehtava_nimi: string;
 	}

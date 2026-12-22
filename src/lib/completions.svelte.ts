@@ -79,16 +79,31 @@ class CompletionsState {
 			if (!data) return;
 
 			const pendingIds = await getPendingMutationIds('suoritukset');
+			const mergedMap = new Map<number | string, Suoritus>();
+
+			for (const existing of this.suoritukset) {
+				if (pendingIds.has(existing.id)) {
+					mergedMap.set(existing.id, existing);
+				}
+			}
 
 			await db.transaction('rw', db.suoritukset, async () => {
 				for (const item of data) {
 					if (!pendingIds.has(item.id)) {
 						await db.suoritukset.put(item);
+						mergedMap.set(item.id, item);
 					}
 				}
 			});
 
-			await this.loadFromIDB();
+			// Update $state directly instead of re-reading IndexedDB via loadFromIDB()
+			this.suoritukset = Array.from(mergedMap.values())
+				.toSorted((a, b) => {
+					const timeDiff = new Date(b.suoritettu).getTime() - new Date(a.suoritettu).getTime();
+					if (timeDiff !== 0) return timeDiff;
+					return String(b.id).localeCompare(String(a.id));
+				})
+				.slice(0, 100);
 		} catch (err) {
 			console.error('[CompletionsState] Unexpected fetch error:', err);
 		} finally {
@@ -119,7 +134,7 @@ class CompletionsState {
 		return { error: null };
 	}
 
-	async deleteSuoritus(id: number): Promise<{ error: unknown }> {
+	async deleteSuoritus(id: number | string): Promise<{ error: unknown }> {
 		// 1. Optimistic delete
 		this.suoritukset = this.suoritukset.filter((s) => s.id !== id);
 
